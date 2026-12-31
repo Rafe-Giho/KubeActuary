@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""kubectl plugin entrypoint for KubeActuary."""
+"""Resolve Krew's plugin symlink before finding the installed CLI."""
 
-from pathlib import Path
 import runpy
+from pathlib import Path
 
-
-runpy.run_path(str(Path(__file__).with_name("kube-actuary")), run_name="__main__")
-
+runpy.run_path(str(Path(__file__).resolve().with_name("kube-actuary")), run_name="__main__")

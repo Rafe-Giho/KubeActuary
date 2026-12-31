@@ -1,0 +1,12 @@
+**
+!VERSION
+!bin/kube-actuary-controller
+!controller/*.py
+!kubeactuary/__init__.py
+!kubeactuary/crd.py
+!kubeactuary/http_server.py
+!kubeactuary/io.py
+!kubeactuary/model.py
+!kubeactuary/targets.py
+!kubeactuary/validation.py
+!schemas/operation-capsule.v0alpha1.schema.json

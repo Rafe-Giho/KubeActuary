@@ -1,74 +1,32 @@
-# Interoperability Contract
+# GitOps and agent interoperability
 
-KubeActuary is intended to sit between AI tools and Kubernetes execution paths.
-It should be useful even when the AI tool is replaced.
+1. An agent or operator proposes one action. Record it with `draft` or the
+   [stdio tools](mcp.md). Avoid giving an agent write-capable credentials.
+2. A trusted collector checks the exact files, context and permissions.
+   Preserve evidence with the revision, test results and policy identities.
+3. Reviewers check risk, exclusions, rollback and change window. Pin the
+   resulting receipt in protected storage outside the proposal.
+4. A separate CI job reloads the approved revision, checks file contents,
+   age and receipt, and records the [decision](../schemas/decision.v1.schema.json).
+5. The deployment system applies its own policy. Only that system can choose
+   to synchronize desired state. Verify actual outcomes independently.
 
-## CLI Contract
+## Digest contract
 
-An agent can create a capsule:
+| Field | Signed or hashed material |
+| --- | --- |
+| `digest` | SHA-256 of the local API version, kind, metadata ID and full spec. Returned by `digest` and checked by `--expect-digest`. |
+| `operationDigest` | Shared operational fields including the reviewed plan. Stable across [CRD projection](crd-design.md). |
+| `receiptDigest` | SHA-256 of the complete local JSON value, including evidence, observations, timestamps and state. Checked by `--expect-receipt`. |
+| `subjectDigest` | Evidence binding. Approval and rollback records include the final rollback plan. Earlier checks bind its required flag and all other operational fields. |
 
-```sh
-kube-actuary draft --intent "$INTENT" --command "$KUBECTL_COMMAND" --out op.json
-```
+These are hashes without signatures. Document digests use UTF-8 compact JSON,
+sorted keys, no ASCII escaping and the `sha256:` prefix. Array order matters.
+File hashes use the exact input bytes and lowercase hexadecimal without a
+prefix. Reformatting a JSON capsule can preserve its receipt. Reformatting a
+manifest changes its file hash.
 
-A collector can attach evidence:
-
-```sh
-kube-actuary attach-evidence op.json \
-  --id server-dry-run \
-  --summary "kubectl apply --dry-run=server succeeded" \
-  --source dry-run.log \
-  --out op.with-dry-run.json
-```
-
-A built-in collector can attach auth evidence:
-
-```sh
-kube-actuary collect auth op.json --out op.with-auth.json
-```
-
-A runner can gate execution:
-
-```sh
-kube-actuary gate op.with-all-evidence.json
-```
-
-Only `gate: open` is an execution candidate. KubeActuary v0 does not execute the
-candidate command.
-
-## Agent-Readable CLI Contract
-
-The public v0.9.5 integration surface is the CLI help contract:
-
-```sh
-python3 -B bin/kube-actuary help agents --format json
-```
-
-It describes safe commands, expected exit codes, cluster access, and the
-commands that never execute the proposed Kubernetes write. A future MCP wrapper
-should preserve this same boundary instead of introducing direct cluster-write
-execution.
-
-## GitOps Contract
-
-For GitOps systems, a pull request can include:
-
-- the manifest change,
-- the generated capsule,
-- evidence logs from CI,
-- a gate result.
-
-The GitOps reconciler remains the execution engine. KubeActuary supplies the
-change evidence and audit trail.
-
-## Admission Contract
-
-A future admission controller can require mutation requests from known AI
-identities to include:
-
-- `kubeactuary.dev/capsule-id`,
-- `kubeactuary.dev/capsule-digest`,
-- `kubeactuary.dev/gate=open`.
-
-This makes AI-originated changes distinguishable without requiring every cluster
-to run a new agent framework.
+Use [the CI example](../examples/agent-local-ci.runbook.md) for fail-closed
+handoff. A blank pin must never be silently removed from command arguments.
+Validate the schema version and process exit status before consuming JSON.
+Never interpolate a returned command into a shell or trust a bare gate annotation.

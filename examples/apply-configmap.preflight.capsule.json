@@ -3,46 +3,47 @@
   "kind": "OperationCapsule",
   "metadata": {
     "createdAt": "2026-07-05T00:00:00Z",
+    "example": true,
     "id": "opcap-example-apply-configmap-preflight"
   },
   "spec": {
     "actor": "ci",
     "intent": "apply the KubeActuary demo ConfigMap after collecting preflight evidence",
-    "kubeContext": null,
+    "kubeContext": "demo",
     "manifestPath": "examples/configmap-demo.yaml",
+    "manifestSha256": "2274ce5b11f00940227f56046a66e9da7adbb84bea0f22d6d1c3b0d6c7694e6b",
     "postChecks": [
       "affected resources become Ready or Healthy",
-      "no new warning events for affected resources",
-      "rollout status succeeds"
+      "no new warning events for affected resources"
     ],
     "proposedCommand": null,
     "requiredEvidence": [
       {
-        "description": "human-readable intent is present",
+        "description": "human-readable intent reviewed",
         "id": "intent"
       },
       {
-        "description": "command or manifest target was parsed",
+        "description": "command or manifest target reviewed",
         "id": "parsed-target"
       },
       {
-        "description": "kubectl auth can-i manifest resource passes for the target scope",
+        "description": "authorization for the proposed change",
         "id": "write-auth"
       },
       {
-        "description": "server-side dry-run succeeds",
+        "description": "server-side dry-run succeeded",
         "id": "server-dry-run"
       },
       {
-        "description": "diff is attached or explicitly unavailable",
+        "description": "proposed change inspected with diff",
         "id": "diff"
       },
       {
-        "description": "rollback command or manifest is attached",
+        "description": "explicit rollback command or manifest",
         "id": "rollback"
       },
       {
-        "description": "post-change health checks are declared",
+        "description": "post-change health checks declared",
         "id": "post-checks"
       }
     ],
@@ -55,20 +56,21 @@
     "rollback": {
       "manifestPath": "examples/configmap-demo.rollback.yaml",
       "manifestSha256": "737d9a274835e16c83272b8c9f74c84ca874bb02aa5896bf9dadf732e391c3d5",
-      "notes": "Rollback manifest restores the demo ConfigMap data.",
       "provided": true,
       "required": true
     },
     "target": {
       "allNamespaces": false,
       "allSelected": false,
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
       "modifiesCluster": true,
-      "name": null,
+      "name": "kubeactuary-demo",
       "namespace": "default",
-      "raw": null,
-      "resource": null,
-      "scope": "unknown",
-      "verb": "manifest"
+      "resource": "configmaps",
+      "scope": "namespace",
+      "verb": "manifest",
+      "watch": false
     }
   },
   "status": {
@@ -81,52 +83,60 @@
           "kubectl",
           "diff",
           "-f",
-          "examples/configmap-demo.yaml",
+          "-",
+          "--context",
+          "demo",
           "-n",
           "default"
         ],
         "diffFound": true,
         "exitCode": 1,
         "ok": true,
+        "reason": "diff-found",
         "source": "examples/configmap-demo.yaml",
-        "sourceSha256": "02af31116e02017e9cc424dcec396a78275e83f6b5ea14805bf21f2c1c35e754",
-        "stderr": "",
-        "stdout": "configmap/kubeactuary-demo configured",
-        "summary": "kubectl diff returned 1 with diff output"
+        "sourceSha256": "2274ce5b11f00940227f56046a66e9da7adbb84bea0f22d6d1c3b0d6c7694e6b",
+        "subjectDigest": "sha256:fe6a22b99d7217f1766b47a82177d05d4fb0e0d2793858232a56be1321d6d81a",
+        "summary": "Example only. diff-found: kubectl diff returned 1"
       },
       "intent": {
         "actor": "reviewer",
         "attachedAt": "2026-07-05T00:01:00Z",
         "ok": true,
-        "summary": "intent reviewed"
+        "subjectDigest": "sha256:fe6a22b99d7217f1766b47a82177d05d4fb0e0d2793858232a56be1321d6d81a",
+        "summary": "Example only. intent reviewed"
       },
       "parsed-target": {
         "actor": "reviewer",
         "attachedAt": "2026-07-05T00:01:30Z",
         "ok": true,
-        "summary": "manifest target reviewed"
+        "subjectDigest": "sha256:fe6a22b99d7217f1766b47a82177d05d4fb0e0d2793858232a56be1321d6d81a",
+        "summary": "Example only. manifest target reviewed"
       },
       "post-checks": {
         "actor": "ci",
         "attachedAt": "2026-07-05T00:05:00Z",
         "checks": [
           "affected resources become Ready or Healthy",
-          "no new warning events for affected resources",
-          "rollout status succeeds"
+          "no new warning events for affected resources"
         ],
         "collector": "health-plan",
+        "inapplicable": false,
         "ok": true,
-        "summary": "3 post-change health check(s) declared"
+        "reason": "health-plan",
+        "subjectDigest": "sha256:fe6a22b99d7217f1766b47a82177d05d4fb0e0d2793858232a56be1321d6d81a",
+        "summary": "Example only. health-plan: 2 post-change health check(s) declared"
       },
       "rollback": {
         "actor": "ci",
         "attachedAt": "2026-07-05T00:04:00Z",
         "collector": "rollback-plan",
         "ok": true,
+        "reason": "rollback-manifest",
         "rollbackType": "manifest",
         "source": "examples/configmap-demo.rollback.yaml",
         "sourceSha256": "737d9a274835e16c83272b8c9f74c84ca874bb02aa5896bf9dadf732e391c3d5",
-        "summary": "rollback manifest attached"
+        "subjectDigest": "sha256:55d66d759adbf7cf92592ae3fe8a6f2467f9bd53b544ac005fac74da130b8e54",
+        "summary": "Example only. rollback-manifest: rollback manifest recorded"
       },
       "server-dry-run": {
         "actor": "ci",
@@ -137,17 +147,19 @@
           "apply",
           "--dry-run=server",
           "-f",
-          "examples/configmap-demo.yaml",
+          "-",
+          "--context",
+          "demo",
           "-n",
           "default"
         ],
         "exitCode": 0,
         "ok": true,
+        "reason": "command-ok",
         "source": "examples/configmap-demo.yaml",
-        "sourceSha256": "02af31116e02017e9cc424dcec396a78275e83f6b5ea14805bf21f2c1c35e754",
-        "stderr": "",
-        "stdout": "configmap/kubeactuary-demo configured (server dry run)",
-        "summary": "kubectl apply --dry-run=server returned 0"
+        "sourceSha256": "2274ce5b11f00940227f56046a66e9da7adbb84bea0f22d6d1c3b0d6c7694e6b",
+        "subjectDigest": "sha256:fe6a22b99d7217f1766b47a82177d05d4fb0e0d2793858232a56be1321d6d81a",
+        "summary": "Example only. command-ok: kubectl apply returned 0"
       },
       "write-auth": {
         "actor": "ci",
@@ -157,16 +169,53 @@
           "kubectl",
           "auth",
           "can-i",
-          "manifest",
-          "resource",
+          "patch",
+          "configmaps/kubeactuary-demo",
+          "--context",
+          "demo",
           "-n",
           "default"
         ],
+        "commands": [
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "get",
+            "configmaps/kubeactuary-demo",
+            "--context",
+            "demo",
+            "-n",
+            "default"
+          ],
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "create",
+            "configmaps",
+            "--context",
+            "demo",
+            "-n",
+            "default"
+          ],
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "patch",
+            "configmaps/kubeactuary-demo",
+            "--context",
+            "demo",
+            "-n",
+            "default"
+          ]
+        ],
         "exitCode": 0,
         "ok": true,
-        "stderr": "",
-        "stdout": "yes",
-        "summary": "kubectl auth can-i manifest resource returned 0 with stdout: yes"
+        "reason": "command-ok",
+        "subjectDigest": "sha256:fe6a22b99d7217f1766b47a82177d05d4fb0e0d2793858232a56be1321d6d81a",
+        "summary": "Example only. command-ok: 3 authorization check(s) attempted"
       }
     },
     "observations": [],

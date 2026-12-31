@@ -3,13 +3,15 @@
   "kind": "OperationCapsule",
   "metadata": {
     "createdAt": "2026-07-05T00:00:00Z",
+    "example": true,
     "id": "opcap-example-apply-configmap-rollback"
   },
   "spec": {
     "actor": "ci",
     "intent": "attach rollback evidence for the demo ConfigMap",
-    "kubeContext": null,
+    "kubeContext": "demo",
     "manifestPath": "examples/configmap-demo.yaml",
+    "manifestSha256": "2274ce5b11f00940227f56046a66e9da7adbb84bea0f22d6d1c3b0d6c7694e6b",
     "postChecks": [
       "affected resources become Ready or Healthy",
       "no new warning events for affected resources"
@@ -17,8 +19,32 @@
     "proposedCommand": null,
     "requiredEvidence": [
       {
-        "description": "rollback command or manifest is attached",
+        "description": "human-readable intent reviewed",
+        "id": "intent"
+      },
+      {
+        "description": "command or manifest target reviewed",
+        "id": "parsed-target"
+      },
+      {
+        "description": "authorization for the proposed change",
+        "id": "write-auth"
+      },
+      {
+        "description": "server-side dry-run succeeded",
+        "id": "server-dry-run"
+      },
+      {
+        "description": "proposed change inspected with diff",
+        "id": "diff"
+      },
+      {
+        "description": "explicit rollback command or manifest",
         "id": "rollback"
+      },
+      {
+        "description": "post-change health checks declared",
+        "id": "post-checks"
       }
     ],
     "risk": {
@@ -30,16 +56,21 @@
     "rollback": {
       "manifestPath": "examples/configmap-demo.rollback.yaml",
       "manifestSha256": "737d9a274835e16c83272b8c9f74c84ca874bb02aa5896bf9dadf732e391c3d5",
-      "notes": "Rollback manifest restores the demo ConfigMap data.",
       "provided": true,
       "required": true
     },
     "target": {
+      "allNamespaces": false,
+      "allSelected": false,
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
       "modifiesCluster": true,
+      "name": "kubeactuary-demo",
       "namespace": "default",
-      "raw": null,
-      "scope": "unknown",
-      "verb": "manifest"
+      "resource": "configmaps",
+      "scope": "namespace",
+      "verb": "manifest",
+      "watch": false
     }
   },
   "status": {
@@ -49,13 +80,15 @@
         "attachedAt": "2026-07-05T00:04:00Z",
         "collector": "rollback-plan",
         "ok": true,
+        "reason": "rollback-manifest",
         "rollbackType": "manifest",
         "source": "examples/configmap-demo.rollback.yaml",
         "sourceSha256": "737d9a274835e16c83272b8c9f74c84ca874bb02aa5896bf9dadf732e391c3d5",
-        "summary": "rollback manifest attached"
+        "subjectDigest": "sha256:4be4ca737eba44cd7b60c9fe8fca549d12641be72e0713c5177f564383c3da73",
+        "summary": "Example only. rollback-manifest: rollback manifest recorded"
       }
     },
     "observations": [],
-    "state": "verified"
+    "state": "evidence-attached"
   }
 }

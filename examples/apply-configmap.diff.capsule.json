@@ -3,13 +3,15 @@
   "kind": "OperationCapsule",
   "metadata": {
     "createdAt": "2026-07-05T00:00:00Z",
+    "example": true,
     "id": "opcap-example-apply-configmap-diff"
   },
   "spec": {
     "actor": "ci",
     "intent": "capture kubectl diff for the demo ConfigMap",
-    "kubeContext": null,
+    "kubeContext": "demo",
     "manifestPath": "examples/configmap-demo.yaml",
+    "manifestSha256": "2274ce5b11f00940227f56046a66e9da7adbb84bea0f22d6d1c3b0d6c7694e6b",
     "postChecks": [
       "affected resources become Ready or Healthy",
       "no new warning events for affected resources"
@@ -17,8 +19,32 @@
     "proposedCommand": null,
     "requiredEvidence": [
       {
-        "description": "diff is attached or explicitly unavailable",
+        "description": "human-readable intent reviewed",
+        "id": "intent"
+      },
+      {
+        "description": "command or manifest target reviewed",
+        "id": "parsed-target"
+      },
+      {
+        "description": "authorization for the proposed change",
+        "id": "write-auth"
+      },
+      {
+        "description": "server-side dry-run succeeded",
+        "id": "server-dry-run"
+      },
+      {
+        "description": "proposed change inspected with diff",
         "id": "diff"
+      },
+      {
+        "description": "explicit rollback command or manifest",
+        "id": "rollback"
+      },
+      {
+        "description": "post-change health checks declared",
+        "id": "post-checks"
       }
     ],
     "risk": {
@@ -28,16 +54,21 @@
       ]
     },
     "rollback": {
-      "notes": "Attach rollback evidence before execution.",
       "provided": false,
       "required": true
     },
     "target": {
+      "allNamespaces": false,
+      "allSelected": false,
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
       "modifiesCluster": true,
+      "name": "kubeactuary-demo",
       "namespace": "default",
-      "raw": null,
-      "scope": "unknown",
-      "verb": "manifest"
+      "resource": "configmaps",
+      "scope": "namespace",
+      "verb": "manifest",
+      "watch": false
     }
   },
   "status": {
@@ -46,15 +77,27 @@
         "actor": "ci",
         "attachedAt": "2026-07-05T00:03:00Z",
         "collector": "kubectl-diff",
+        "command": [
+          "kubectl",
+          "diff",
+          "-f",
+          "-",
+          "--context",
+          "demo",
+          "-n",
+          "default"
+        ],
         "diffFound": true,
         "exitCode": 1,
         "ok": true,
+        "reason": "diff-found",
         "source": "examples/configmap-demo.yaml",
-        "sourceSha256": "02af31116e02017e9cc424dcec396a78275e83f6b5ea14805bf21f2c1c35e754",
-        "summary": "kubectl diff returned 1 with diff output"
+        "sourceSha256": "2274ce5b11f00940227f56046a66e9da7adbb84bea0f22d6d1c3b0d6c7694e6b",
+        "subjectDigest": "sha256:48bcdf55f953abb8f3b9a83a10bd3d7f922b0564ba76a502e2707a083c70e6a7",
+        "summary": "Example only. diff-found: kubectl diff returned 1"
       }
     },
     "observations": [],
-    "state": "verified"
+    "state": "evidence-attached"
   }
 }

@@ -4,5 +4,5 @@ metadata:
   name: kubeactuary-demo
   namespace: default
 data:
-  release: "0.9.5"
+  release: "1.0.0"
   mode: "preflight"

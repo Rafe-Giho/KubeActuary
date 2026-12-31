@@ -1,22 +1,23 @@
-# Agent Local CI Runbook
+# Checking a reviewed change in CI
 
-Purpose: let a CI agent produce and verify KubeActuary evidence without direct
-cluster write execution.
+Use a trusted copy of KubeActuary. Keep the verifier and approval record
+outside the change author's control. Check out the approved revision, verify
+the reviewers and obtain the exact approved `receiptDigest` independently.
+The CI job should have no cluster credentials.
 
-Safety boundary:
-
-- do not run proposed Kubernetes write commands;
-- use `draft`, `validate`, `verify`, and `gate` as local evidence checks;
-- use collector output as evidence, not as an execution approval by itself.
-
-Example CI steps:
+For a reviewed manifest and rollback file, supply their paths and the
+protected receipt as environment variables. Any missing value stops the job.
 
 ```sh
-python3 -B bin/kube-actuary help agents --format json
-python3 -B bin/kube-actuary validate examples/apply-configmap.preflight.capsule.json
-python3 -B bin/kube-actuary verify examples/apply-configmap.preflight.capsule.json
-python3 -B bin/kube-actuary gate examples/apply-configmap.preflight.capsule.json
+set -eu
+bin/kube-actuary gate "${CAPSULE:?}" --format json \
+  --expect-receipt "${APPROVED_RECEIPT:?}" --max-evidence-age 3600 \
+  --manifest "${MANIFEST:?}" --rollback-manifest "${ROLLBACK_MANIFEST:?}"
 ```
 
-The CI job should publish the capsule JSON and command output as artifacts. A
-separate human or GitOps system remains responsible for applying manifests.
+Use a validity interval appropriate to the operation. The one-hour limit
+above is an example. For a command-only rollback, omit the rollback file
+flag and review the plan separately. Retain the exit status and decision
+in a protected audit log. Reject nonzero status or missing output before
+handoff. Never derive the approved receipt from the input under review.
+Deploy only the same immutable bytes through independent controls.

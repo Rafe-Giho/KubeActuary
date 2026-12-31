@@ -1,57 +1,22 @@
-# Krew Manifest
+# Install the kubectl plugin
 
-KubeActuary can generate a Krew manifest for the `kubectl-actuary` plugin from
-release archives.
+Build or obtain a [verified local bundle](release-archives.md). The generated
+`actuary.yaml` selects the same source archive on macOS and Linux, amd64 and
+arm64. Each platform points to `bin/kubectl-actuary` inside the extracted
+version directory. Python 3.11 or newer must be available as `python3`.
 
-## Generate Archives
-
-```sh
-python3 -B scripts/package_release_archives.py --version 0.2.0 --output-dir dist
-```
-
-## Generate Manifest
+With Krew already installed, run these commands from the bundle directory.
+Use a fresh `KREW_ROOT` if you want to keep this installation isolated.
+Define it after locating the desired Krew executable.
 
 ```sh
-python3 -B scripts/generate_krew_manifest.py \
-  --version 0.2.0 \
-  --archive-dir dist \
-  --output dist/actuary.yaml
+kubectl krew install --manifest="$PWD/actuary.yaml" \
+  --archive="$PWD/kubeactuary-1.0.0.tar.gz" --no-update-index
+kubectl actuary --version
 ```
 
-The manifest name is `actuary`, which installs as `kubectl actuary` through
-Krew. It maps both `kubectl-actuary` and its adjacent `kube-actuary` helper into
-the plugin install directory.
-
-## Verification
-
-```sh
-python3 -B scripts/verify_krew_manifest.py
-```
-
-The verifier creates release archives in a temporary directory, generates the
-manifest, checks all platform entries and SHA-256 digests, and verifies the
-plugin file mappings.
-
-If Krew is installed, run the generated manifest through:
-
-```sh
-kubectl krew install --manifest dist/actuary.yaml
-```
-
-For a repeatable smoke command with isolated local filesystem writes:
-
-```sh
-python3 -B scripts/run_krew_smoke.py
-python3 -B scripts/run_krew_smoke.py --manifest dist/actuary.yaml --run --output /tmp/kubeactuary-krew-smoke.json
-```
-
-Run mode sets `KREW_ROOT` to an isolated temporary directory unless
-`--krew-root` is provided. It does not contact a Kubernetes cluster. The
-manifest URI may still require network access depending on where the release
-archives are hosted.
-
-The optional `--output` file uses `kube-actuary.krew-smoke.v1` and records the
-manifest path, `clusterAccess: none`, `filesystemWrites: isolated-krew-root`,
-the command, isolated KREW_ROOT, exit code, and raw stdout/stderr.
-
-The local verifier does not require Krew and does not install the plugin.
+Keep the selected Krew root's `bin` directory on `PATH`. Passing the local
+archive avoids the hosted download. The release URI in the manifest is the
+intended publication location. Building the manifest does not publish the
+archive or register it in the public Krew index. Alternatively, expose
+the verified extracted directory's `bin` directly on `PATH`.

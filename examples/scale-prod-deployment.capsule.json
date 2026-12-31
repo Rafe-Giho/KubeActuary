@@ -3,12 +3,13 @@
   "kind": "OperationCapsule",
   "metadata": {
     "createdAt": "2026-07-01T00:00:00Z",
+    "example": true,
     "id": "opcap-example-scale-prod"
   },
   "spec": {
     "actor": "ai-agent",
     "intent": "increase API capacity for checkout traffic",
-    "kubeContext": null,
+    "kubeContext": "demo",
     "manifestPath": null,
     "postChecks": [
       "affected resources become Ready or Healthy",
@@ -18,39 +19,39 @@
     "proposedCommand": "kubectl scale deployment checkout-api --replicas=6 -n prod",
     "requiredEvidence": [
       {
-        "description": "human-readable intent is present",
+        "description": "human-readable intent reviewed",
         "id": "intent"
       },
       {
-        "description": "command or manifest target was parsed",
+        "description": "command or manifest target reviewed",
         "id": "parsed-target"
       },
       {
-        "description": "kubectl auth can-i scale deployment passes for the target scope",
+        "description": "authorization for the proposed change",
         "id": "write-auth"
       },
       {
-        "description": "server-side dry-run succeeds",
+        "description": "server-side dry-run succeeded",
         "id": "server-dry-run"
       },
       {
-        "description": "diff is attached or explicitly unavailable",
+        "description": "proposed change inspected with diff",
         "id": "diff"
       },
       {
-        "description": "rollback command or manifest is attached",
+        "description": "explicit rollback command or manifest",
         "id": "rollback"
       },
       {
-        "description": "post-change health checks are declared",
+        "description": "post-change health checks declared",
         "id": "post-checks"
       },
       {
-        "description": "affected namespaces/resources are enumerated",
+        "description": "affected namespaces and resources enumerated",
         "id": "blast-radius"
       },
       {
-        "description": "service or platform owner approval is attached",
+        "description": "service or platform owner approval",
         "id": "owner-approval"
       }
     ],
@@ -62,7 +63,6 @@
       ]
     },
     "rollback": {
-      "notes": "Attach rollback evidence before execution.",
       "provided": false,
       "required": true
     },
@@ -72,19 +72,10 @@
       "modifiesCluster": true,
       "name": "checkout-api",
       "namespace": "prod",
-      "raw": "kubectl scale deployment checkout-api --replicas=6 -n prod",
       "resource": "deployment",
       "scope": "namespace",
-      "tokens": [
-        "kubectl",
-        "scale",
-        "deployment",
-        "checkout-api",
-        "--replicas=6",
-        "-n",
-        "prod"
-      ],
-      "verb": "scale"
+      "verb": "scale",
+      "watch": false
     }
   },
   "status": {
@@ -93,4 +84,3 @@
     "state": "drafted"
   }
 }
-

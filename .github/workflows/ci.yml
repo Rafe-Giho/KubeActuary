@@ -3,8 +3,7 @@ name: CI
 "on":
   pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,23 +11,56 @@ permissions:
 
 jobs:
   verify:
-    name: Verify CLI and controller behavior
+    name: Offline contracts on Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.12"
-
-      - name: Show tool versions
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify evidence and controller contracts
+        run: python3 -B -m unittest discover -s tests
+      - name: Rebuild and compare portable release
         run: |
-          python3 --version
-
-      - name: Run CLI and controller tests
+          python3 -B -m kubeactuary.release
+          python3 -B -m kubeactuary.release --check
+      - name: Render optional deployments offline
+        if: matrix.python == '3.14'
+        env:
+          KUBECONFIG: /dev/null
         run: |
-          python3 -B -m unittest discover -s tests
+          helm lint charts/kubeactuary --strict
+          helm template review charts/kubeactuary --include-crds > /dev/null
+          kubectl kustomize deploy/kustomize/base > /dev/null
+          for scope in namespace cluster; do
+            for writes in false true; do
+              helm template review charts/kubeactuary --include-crds --set controller.enabled=true --set controller.rbac.scope="$scope" --set controller.statusWrites="$writes" > /dev/null
+            done
+            kubectl kustomize "deploy/kustomize/overlays/controller-$scope" > /dev/null
+          done
+          policy=$(helm template review charts/kubeactuary --set controller.enabled=true \
+            --set-json 'controller.networkPolicy.apiServerEndpoints=[{"ip":"192.0.2.1","port":443},{"ip":"2001:db8::1","port":6443}]')
+          grep -Fq '192.0.2.1/32' <<< "$policy"
+          grep -Fq '2001:db8::1/128' <<< "$policy"
+          no_policy=$(helm template review charts/kubeactuary --set controller.enabled=true \
+            --set controller.networkPolicy.enabled=false)
+          if grep -q '^kind: NetworkPolicy' <<< "$no_policy"; then
+            echo "Unexpected NetworkPolicy when disabled"
+            exit 1
+          fi
+          if helm template review charts/kubeactuary --set controller.enabled=true --set-string controller.statusWrites=false > /dev/null 2>&1; then
+            echo "Expected string-valued statusWrites to fail validation"
+            exit 1
+          fi
+      - name: Check the optional controller image
+        if: matrix.python == '3.14'
+        run: |
+          docker build --network none -f controller/Dockerfile -t kubeactuary-controller:ci .
+          docker run --rm --network none --read-only --cap-drop ALL kubeactuary-controller:ci serve --watch --namespace review --print-config

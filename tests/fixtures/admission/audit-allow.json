@@ -4,12 +4,12 @@
   "response": {
     "allowed": true,
     "auditAnnotations": {
-      "kubeactuary.dev/capsule": "opcap-example-read-pods",
-      "kubeactuary.dev/capsule-digest": "sha256:fd42d55581763d9cc6822d71e32e39783d5b32c37941a2005691417d89a4bdc3",
-      "kubeactuary.dev/decision": "allow",
-      "kubeactuary.dev/gate": "open",
-      "kubeactuary.dev/reason": "gate-open"
+      "capsule": "opcap-example-admission",
+      "capsule-digest": "sha256:0fbd1c9aba196c831f6f20f432f88be70112f778e3aaa5c32f0276edc48ca286",
+      "decision": "allow",
+      "gate": "open",
+      "reason": "gate-open"
     },
-    "uid": "audit-allow"
+    "uid": "allow-ai-valid-gate"
   }
 }

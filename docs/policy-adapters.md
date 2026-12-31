@@ -1,141 +1,62 @@
-# Policy Adapters
+# Offline policy reports
 
-Policy adapters convert external tool output into KubeActuary evidence. They do
-not replace the gate and do not execute proposed Kubernetes writes.
-
-Common adapter evidence fields:
-
-- `id`, `ok`, `summary`, `actor`, `collector`, `reason`, `severity`, and
-  `sourceRef` are required;
-- `severity` is normalized to `none`, `info`, `warning`, `error`, or
-  `critical`;
-- pass fixtures must emit `severity: none`;
-- fail fixtures must emit a non-`none` severity.
-
-Verification:
+Add one or more `--require-policy` options when drafting. Run the actual
+policy tools in trusted CI against the reviewed input. Capture their policy
+revision, exit status, tool version, input digest and the report in protected
+storage. Only import reports whose origin and coverage you have verified.
 
 ```sh
-python3 -B scripts/verify_adapter_contract.py
+bin/kube-actuary draft --intent "review the demo" --context demo \
+  --manifest examples/configmap-demo.yaml --require-policy opa --out review.json
+bin/kube-actuary collect policy review.json --tool opa --report report.json --in-place
+bin/kube-actuary inspect review.json
 ```
 
-## Kyverno
+The adapters accept specific **JSON report shapes**. Normalize other versions
+in trusted CI. For example, a minimal OPA report with no denials is
+
+```json
+{"result":[{"expressions":[{"text":"data.example.deny","value":[]}]}]}
+```
+
+| Tool | Required shape | Passing condition |
+| --- | --- | --- |
+| `opa` | `result[].expressions[]` with a deny or violations query and list-valued `value` | Every returned list is empty |
+| `kyverno` | `results[].resources[].rules[].result` or [OpenReports](https://github.com/kyverno/kyverno/blob/main/cmd/cli/kubectl-kyverno/report/report.go) rows with `policy`, `rule` and `result` | At least one evaluated rule, no warning, failure or error |
+| `kube-linter` | [`Reports` and optional `Summary`](https://github.com/stackrox/kube-linter/blob/main/pkg/run/run.go) | Empty array, or null with explicit `Passed`. Failed summaries block. |
+| `kube-score` | [JSON v2 array](https://github.com/zegl/kube-score/blob/master/renderer/json_v2/api.go), `objects[]` or `results[]`, then `checks[]` with `grade` or `Grade` | At least one evaluated check. No critical or warning grade |
+| `pluto` | [`items`](https://github.com/FairwindsOps/pluto/blob/master/pkg/api/output.go) array or the native empty-scan form below | Empty array or confirmed successful empty scan |
+
+Use [kube-score grades](https://github.com/zegl/kube-score/blob/master/scorecard/scorecard.go)
+1, 5, 7 or 10, or their uppercase names. With [Kyverno 1.20](https://kyverno.io/docs/guides/migration-to-cel/)
+use a CEL-based ValidatingPolicy and capture a single OpenReports document
+with `kyverno apply … --policy-report --output-format json`.
+
+Record the exit status from the same invocation with `--report-exit-code`.
+Any supplied nonzero status fails the policy. A zero status alone is
+insufficient. For example, an OPA query may exit successfully with denials.
+Pluto 5.24.7 omits `items` for a clean scan. When the report consists only
+of `target-versions` with a Kubernetes version such as `v1.38.0` the
+importer also requires an explicit zero exit status. In trusted CI, after
+drafting with `--require-policy pluto`, a capture can look like this
 
 ```sh
-python3 -B scripts/adapt_kyverno_evidence.py kyverno-output.json
+set -eu
+status=0
+pluto detect "$MANIFEST" -o json -t k8s=v1.38.0 > "$REPORT" || status=$?
+bin/kube-actuary collect policy "$CAPSULE" --tool pluto --report "$REPORT" \
+  --report-exit-code "$status" --in-place
+bin/kube-actuary gate "$CAPSULE" --manifest "$MANIFEST" --format json
 ```
 
-The adapter reads captured Kyverno CLI JSON and emits `kyverno-policy` evidence.
-It does not run Kyverno, contact a cluster, or mutate resources.
+Use separate paths for the immutable input, new report and review file.
+Choose the actual target version. Confirm that the tool's deprecation data
+covers that version. Verify the complete [handoff](interoperability.md).
+An unknown shape, a report error or an unevaluated check set cannot establish
+a pass. The capsule records a summary, outcome, path, SHA-256 of the exact
+report bytes and a binding to the proposal. Raw output stays outside the
+capsule. An empty findings array cannot establish what was scanned. The
+review system must check that information independently.
 
-Evidence rules:
-
-- any `fail` or `error` result makes evidence `ok: false`;
-- `pass`, `warn`, and `skip` are counted in `policyResults`;
-- output includes a stable `reason` of `policy-pass` or `policy-fail`.
-
-## Verification
-
-```sh
-python3 -B scripts/verify_kyverno_adapter.py
-```
-
-The verifier uses pass/fail fixtures under `tests/fixtures/kyverno`.
-
-## OPA/Rego
-
-```sh
-python3 -B scripts/adapt_opa_evidence.py opa-eval-output.json
-```
-
-The adapter reads captured `opa eval --format=json` output and emits
-`opa-rego-policy` evidence. It does not run OPA, contact a cluster, or mutate
-resources.
-
-Evidence rules:
-
-- empty deny/violation results make evidence `ok: true`;
-- non-empty deny/violation results make evidence `ok: false`;
-- output includes a stable `reason` of `policy-pass` or `policy-fail`.
-
-Verification:
-
-```sh
-python3 -B scripts/verify_opa_adapter.py
-```
-
-The verifier uses pass/fail fixtures under `tests/fixtures/opa`.
-
-## kube-linter
-
-```sh
-python3 -B scripts/adapt_kube_linter_evidence.py kube-linter-output.json
-```
-
-The adapter reads captured kube-linter JSON output and emits
-`kube-linter-policy` evidence. It does not run kube-linter, contact a cluster,
-or mutate resources.
-
-Evidence rules:
-
-- zero reports make evidence `ok: true`;
-- one or more reports make evidence `ok: false`;
-- output counts error, warning, and info severities.
-
-Verification:
-
-```sh
-python3 -B scripts/verify_kube_linter_adapter.py
-```
-
-The verifier uses pass/fail fixtures under `tests/fixtures/kube-linter`.
-
-## kube-score
-
-```sh
-python3 -B scripts/adapt_kube_score_evidence.py kube-score-output.json
-```
-
-The adapter reads captured `kube-score score -o json` output and emits
-`kube-score-policy` evidence. It does not run kube-score, contact a cluster,
-or mutate resources.
-
-Evidence rules:
-
-- `CRITICAL` or numeric grade `1` makes evidence `ok: false`;
-- `WARNING` or numeric grade `5` makes evidence `ok: false`;
-- `OK`, `ALMOST_OK`, numeric grades `7` and `10`, and skipped checks are
-  counted without failing evidence;
-- unknown grades fail closed as `policy-fail`.
-
-Verification:
-
-```sh
-python3 -B scripts/verify_kube_score_adapter.py
-```
-
-The verifier uses pass/fail fixtures under `tests/fixtures/kube-score`.
-
-## Pluto
-
-```sh
-python3 -B scripts/adapt_pluto_evidence.py pluto-output.json
-```
-
-The adapter reads captured `pluto detect-* -o json` output and emits
-`pluto-deprecated-api` evidence. It does not run Pluto, contact a cluster, or
-mutate resources.
-
-Evidence rules:
-
-- zero `items` make evidence `ok: true`;
-- one or more deprecated or removed API findings make evidence `ok: false`;
-- removed APIs, deprecated APIs, unavailable replacements, and target versions
-  are counted in `deprecatedApiResults`.
-
-Verification:
-
-```sh
-python3 -B scripts/verify_pluto_adapter.py
-```
-
-The verifier uses pass/fail fixtures under `tests/fixtures/pluto`.
+The importer never runs policy binaries. Requirements travel in the spec.
+Protect the reviewed spec and receipt against deletion or substitution.

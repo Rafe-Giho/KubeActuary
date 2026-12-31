@@ -1,85 +1,50 @@
 {{- if .Values.controller.enabled }}
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ .Values.controller.namespace | quote }}
-  labels:
-    app.kubernetes.io/name: kubeactuary
-    app.kubernetes.io/component: controller
----
+{{- $ns := default .Release.Namespace .Values.controller.namespace }}
+{{- $name := .Values.controller.serviceAccount.name }}
+{{- $cluster := eq .Values.controller.rbac.scope "cluster" }}
+{{- if not (has .Values.controller.rbac.scope (list "namespace" "cluster")) }}
+{{- fail "controller.rbac.scope must be namespace or cluster" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-  namespace: {{ .Values.controller.namespace | quote }}
+  name: {{ $name | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     app.kubernetes.io/name: kubeactuary
     app.kubernetes.io/component: controller
-{{- if eq .Values.controller.rbac.scope "cluster" }}
+automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: {{ ternary "ClusterRole" "Role" $cluster }}
 metadata:
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-  labels:
-    app.kubernetes.io/name: kubeactuary
-    app.kubernetes.io/component: controller
+  name: {{ $name | quote }}
+  {{- if not $cluster }}
+  namespace: {{ $ns | quote }}
+  {{- end }}
 rules:
   - apiGroups: ["ops.kubeactuary.dev"]
     resources: ["operationcapsules"]
     verbs: ["get", "list", "watch"]
+  {{- if .Values.controller.statusWrites }}
   - apiGroups: ["ops.kubeactuary.dev"]
     resources: ["operationcapsules/status"]
-    verbs: ["get", "patch", "update"]
+    verbs: ["patch"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: {{ ternary "ClusterRoleBinding" "RoleBinding" $cluster }}
 metadata:
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-  labels:
-    app.kubernetes.io/name: kubeactuary
-    app.kubernetes.io/component: controller
+  name: {{ $name | quote }}
+  {{- if not $cluster }}
+  namespace: {{ $ns | quote }}
+  {{- end }}
 subjects:
   - kind: ServiceAccount
-    name: {{ .Values.controller.serviceAccount.name | quote }}
-    namespace: {{ .Values.controller.namespace | quote }}
+    name: {{ $name | quote }}
+    namespace: {{ $ns | quote }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-{{- else }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-  namespace: {{ .Values.controller.namespace | quote }}
-  labels:
-    app.kubernetes.io/name: kubeactuary
-    app.kubernetes.io/component: controller
-rules:
-  - apiGroups: ["ops.kubeactuary.dev"]
-    resources: ["operationcapsules"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["ops.kubeactuary.dev"]
-    resources: ["operationcapsules/status"]
-    verbs: ["get", "patch", "update"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-  namespace: {{ .Values.controller.namespace | quote }}
-  labels:
-    app.kubernetes.io/name: kubeactuary
-    app.kubernetes.io/component: controller
-subjects:
-  - kind: ServiceAccount
-    name: {{ .Values.controller.serviceAccount.name | quote }}
-    namespace: {{ .Values.controller.namespace | quote }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ .Values.controller.serviceAccount.name | quote }}
-{{- end }}
+  kind: {{ ternary "ClusterRole" "Role" $cluster }}
+  name: {{ $name | quote }}
 {{- end }}

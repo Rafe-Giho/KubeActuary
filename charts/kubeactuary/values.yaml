@@ -1,18 +1,26 @@
 controller:
   enabled: false
+  statusWrites: false
+  networkPolicy:
+    enabled: true
+    # Nonempty entries restrict egress to the API IPs and TCP ports seen by the CNI.
+    apiServerEndpoints: []
   image:
-    repository: ghcr.io/kubeactuary/kubeactuary-controller
-    tag: "0.9.5"
-    pullPolicy: IfNotPresent
-  namespace: kubeactuary-system
+    repository: kubeactuary-controller
+    tag: "1.0.0"
+    digest: ""
+    pullPolicy: Never
+  namespace: ""
   rbac:
     scope: namespace
   resources:
     requests:
       cpu: 10m
       memory: 32Mi
+      ephemeral-storage: 8Mi
     limits:
       cpu: 50m
       memory: 64Mi
+      ephemeral-storage: 32Mi
   serviceAccount:
     name: kubeactuary-controller

@@ -1,161 +1,101 @@
-# Evidence Collectors
+# Evidence collection
 
-Collectors attach evidence to an `OperationCapsule` without executing the
-proposed Kubernetes write.
+A collector records a result. Always check `verify` or `gate` afterward.
+An unsuccessful check can still return exit 0 from `collect` if its failure
+was successfully recorded. A nonzero collector exit means the update itself
+failed. Discard stale output after any such failure.
 
-## Implemented Collectors
+## Start with reviewed files
 
-### `collect auth`
-
-`collect auth` derives a `kubectl auth can-i` check from the capsule target and
-attaches the result as evidence.
-
-For read-only capsules, it attaches:
-
-- `read-auth`
-
-For mutating capsules, it attaches:
-
-- `write-auth`
-
-Example:
+Run from the project root and select an unused output file. The example uses
+the `demo` context and the `default` namespace declared in the manifest.
+Replace these and the review summaries with values you have actually checked.
 
 ```sh
-python3 bin/kube-actuary collect auth capsule.json --out capsule.with-auth.json
+bin/kube-actuary draft --actor proposer --context demo \
+  --intent "prepare the demo configuration" \
+  --manifest examples/configmap-demo.yaml --out review.json
+bin/kube-actuary inspect review.json
+bin/kube-actuary attach-evidence review.json --id intent --actor reviewer \
+  --summary "Reviewed the requested configuration" --in-place
+bin/kube-actuary attach-evidence review.json --id parsed-target --actor reviewer \
+  --summary "Verified demo, default and ConfigMap kubeactuary-demo" --in-place
+bin/kube-actuary collect rollback review.json \
+  --manifest examples/configmap-demo.rollback.yaml --in-place
+bin/kube-actuary collect health-plan review.json --in-place
 ```
 
-The command stores:
+`--out FILE` writes a new snapshot, `--in-place` replaces the input and the
+default output is stdout. Inputs are limited to 2 MiB. JSON requires UTF-8,
+unique keys, finite numbers and no more than 64 nested containers.
+Keep a protected history of all reviews and avoid concurrent writers.
 
-- collector name,
-- normalized reason,
-- exact command argv,
-- exit code,
-- stdout,
-- stderr,
-- success boolean,
-- timestamp,
-- actor.
+## Checks that contact Kubernetes
 
-The collector considers the evidence successful only when:
-
-- `kubectl auth can-i ...` exits with code `0`;
-- the first stdout line is `yes`.
-
-### `collect dry-run`
-
-`collect dry-run` attaches `server-dry-run` evidence for manifest-based
-operations.
-
-Example:
+Use these only with an authorized target. Check the binary, kubeconfig,
+context mapping, credential plugins and exact manifest first. Supplying an
+untrusted capsule path can cause a collector to read a file named by its
+author. Pass a reviewed path explicitly. Keep access separate from the agent.
 
 ```sh
-python3 bin/kube-actuary collect dry-run capsule.json \
-  --manifest manifest.yaml \
-  --out capsule.with-dry-run.json
+bin/kube-actuary collect auth review.json --in-place
+bin/kube-actuary collect dry-run review.json --manifest examples/configmap-demo.yaml --in-place
+bin/kube-actuary collect diff review.json --manifest examples/configmap-demo.yaml --in-place
+bin/kube-actuary gate review.json --max-evidence-age 3600 --format json \
+  --manifest examples/configmap-demo.yaml --rollback-manifest examples/configmap-demo.rollback.yaml
 ```
 
-The collector runs only:
+| Collector | Required result |
+| --- | --- |
+| `auth` | [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) returns 0 and `yes` for every mapped action. A manifest conservatively requires get, create and patch. A list requires list, a named read requires get and watch adds watch. |
+| `dry-run` | `kubectl apply --dry-run=server -f -` returns 0 on the byte sequence bound at draft time. |
+| `diff` | [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/) uses the same bytes on stdin. Exit 0 records no change, 1 records a difference and other codes fail. Inspect the actual diff separately in a protected environment. |
 
-```text
-kubectl apply --dry-run=server -f <manifest>
-```
+The process timeout is 30 seconds per invocation. Collectors use fixed argument
+lists, disable [kuberc](https://kubernetes.io/docs/reference/kubectl/kuberc/)
+and remove `KUBECTL_EXTERNAL_DIFF`. They retain result codes, relevant command
+arguments and file hashes. Raw diff and error streams are discarded. An API
+dry-run can still exercise authentication, admission and external plugins.
 
-If no manifest path is available, it attaches failed `inapplicable` evidence
-instead of running the proposed imperative command.
+## Supported proposals
 
-Missing manifest paths are reported as `missing-source` evidence. Failed
-`kubectl apply --dry-run=server` commands are reported as `command-failed`
-evidence.
+Use a single JSON object or block YAML with plain `apiVersion`, `kind`,
+`metadata.name` and, where applicable, `metadata.namespace`. Quoted string
+identities are supported. Prefer JSON for complex content. The parser
+extracts identity only. It does not implement general YAML validation.
+Recognized GVKs are listed in [targets.py](../kubeactuary/targets.py).
+Use a separate capsule per object. Unknown kinds and ambiguous targets fail.
 
-### `collect diff`
+A command proposal contains one kubectl command. Chains and unrecognized
+flags fail. Risk estimation can cover more operations than authorization
+collection. An unsupported permission mapping leaves the gate closed.
+For `kubectl logs POD [CONTAINER]` or `kubectl logs pod/NAME -c CONTAINER`,
+the collector checks get access to the named pod and its log subresource.
+It never fetches logs. Selectors and cross-namespace log requests are rejected.
+Imperative proposals cannot be fed to the manifest collectors. For independent
+dry-run and diff reports of a command proposal, `attach-evidence` accepts
+`--id server-dry-run` or `--id diff` with a nonempty `--source FILE`.
+The reviewer must establish that the report actually covers the operation.
+External reviews bind the source hash. They cannot also claim built-in
+collector output through `exitCode`, `reason` or `diffFound`.
 
-`collect diff` attaches `diff` evidence for manifest-based operations.
+## Local plans and review
 
-Example:
+- `collect rollback` accepts a command as inert text or hashes a rollback
+  manifest. The target must match the reviewed object. Supported commands
+  are scoped scale, delete, patch and rollout undo proposals. The plan
+  makes no claim that recovery will succeed.
+- `collect health-plan` records declared checks. Health remains unobserved.
+  Use `collect policy` for [policy results](policy-adapters.md).
+- Inspect the list of requirements on the actual draft. High risk adds
+  `blast-radius` and `owner-approval`. Critical risk also needs
+  `second-approval` and `maintenance-window`. Approvers must be distinct
+  from the proposer and the second reviewer from the owner. Record approvals
+  after rollback planning. A plan change invalidates affected approvals.
+- `--fail` records a rejection. `--allow-extra` permits supplementary evidence
+  without satisfying a missing requirement. Choose `draft --expires-at` with
+  a UTC timestamp ending in `Z` to limit the operation itself.
 
-```sh
-python3 bin/kube-actuary collect diff capsule.json \
-  --manifest manifest.yaml \
-  --out capsule.with-diff.json
-```
-
-The collector runs only:
-
-```text
-kubectl diff -f <manifest>
-```
-
-Exit code `0` means no diff and is successful evidence. Exit code `1` means a
-diff exists and is also successful evidence. Exit code `2` or higher is failed
-evidence.
-
-Diff summaries use stable prefixes: `command-ok`, `diff-found`, or
-`command-failed`.
-
-### `collect rollback`
-
-`collect rollback` attaches explicit rollback evidence. It never guesses a
-rollback plan.
-
-Examples:
-
-```sh
-python3 bin/kube-actuary collect rollback capsule.json \
-  --command "kubectl rollout undo deployment checkout-api -n prod"
-
-python3 bin/kube-actuary collect rollback capsule.json \
-  --manifest rollback.yaml
-```
-
-Manifest rollback evidence stores a SHA-256 hash of the rollback file.
-Missing rollback manifests are reported as `missing-source` evidence.
-
-### `collect health-plan`
-
-`collect health-plan` attaches `post-checks` evidence from the capsule's
-declared `spec.postChecks`. It records the plan only; it does not watch,
-poll, or query live resources.
-
-## Failure Summary Contract
-
-Collector evidence uses stable `summary` prefixes and a matching `reason`
-field:
-
-| Prefix | Reason | Meaning |
-| --- | --- | --- |
-| `command-ok` | `command-ok` | A safe kubectl command succeeded. |
-| `authorization-denied` | `authorization-denied` | `kubectl auth can-i` did not grant the requested action. |
-| `diff-found` | `diff-found` | `kubectl diff` exited `1`, which is valid diff evidence. |
-| `command-failed` | `command-failed` | A safe kubectl command returned a failing exit code. |
-| `missing-source` | `manifest-not-found` | A declared manifest path was not readable. |
-| `inapplicable` | `manifest-required` | A manifest-only collector was requested for an imperative command. |
-| `rollback-command` | `rollback-command` | Explicit rollback command evidence was attached. |
-| `rollback-manifest` | `rollback-manifest` | Explicit rollback manifest evidence was attached. |
-| `health-plan` | `health-plan` | Declared post-change checks were attached. |
-
-### `digest`
-
-`digest` prints a deterministic SHA-256 digest over the capsule identity and
-`spec`. It excludes `status.evidence`, so adding evidence does not change the
-operation intent digest.
-
-```sh
-python3 bin/kube-actuary digest capsule.json
-```
-
-## Safety Boundary
-
-Collectors must not execute the proposed cluster mutation. They may run
-read-only checks, dry-run checks, or local file/hash checks.
-
-The implemented collectors run only:
-
-```text
-kubectl auth can-i ...
-kubectl apply --dry-run=server -f <manifest>
-kubectl diff -f <manifest>
-local file hashing
-```
-
-They do not run `kubectl scale`, `kubectl delete`, or any proposed imperative
-write command.
+A successful check covers the submitted snapshot. Apply an independent
+[receipt pin and file checks](../examples/agent-local-ci.runbook.md) immediately
+before handoff. Verify identity and change windows through the review system.

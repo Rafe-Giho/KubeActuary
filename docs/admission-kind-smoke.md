@@ -1,45 +1,28 @@
-# Admission Kind Smoke
+# Admission test cases
 
-This runbook defines the optional v0.8.0 kind smoke path for admission checks.
-The default command only prints the plan and does not contact a cluster.
-
-## Plan Mode
+Run the offline cases from a source checkout.
 
 ```sh
-python3 -B scripts/run_admission_kind_smoke.py
-python3 -B scripts/run_admission_kind_smoke.py --output /tmp/kubeactuary-admission-kind-plan.json
+python3 -B -m unittest discover -s tests -p 'test_integrations.py'
 ```
 
-Plan mode prints:
+| Case | Native audit | Local simulator for routed requests |
+| --- | --- | --- |
+| Identity outside selection | Skipped | Allowed without a gate check |
+| Selected identity with missing references | Warn and Audit | Denied |
+| Validly formatted reference to the wrong digest | Syntax can pass | Denied |
+| Correct references and open matching object | No warning | Allowed |
+| Changed fields, wrong context or closed gate | Syntax can pass | Denied |
+| Converted kind, changed original resource or subresource | Reference syntax only for matching resources | Denied |
+| Selected DELETE | Check old object reference syntax | Denied |
 
-- `kubectl version --client=true -o json`;
-- `kubectl apply --dry-run=server` for the optional webhook manifest;
-- local admission policy fixture verification;
-- local AdmissionReview response verification;
-- local loopback admission server smoke.
+For a disposable kind cluster, use an isolated namespace and test identities.
+After an authorized rollout of the native policy, inspect status and CEL
+type-checking warnings. Compare server dry-runs inside and outside the
+opt-in namespace and inspect the configured audit sink. Confirm no change
+to non-selected users or OperationCapsules. Restore the earlier binding and
+labels after the test.
 
-## Run Mode
-
-Run mode requires kubectl and a disposable or explicitly approved kind context:
-
-```sh
-python3 -B scripts/run_admission_kind_smoke.py --run --output /tmp/kubeactuary-admission-kind-smoke.json
-```
-
-The run does not persist the webhook. It uses Kubernetes server-side dry-run for
-the webhook manifest and loopback-only checks for the local admission server.
-
-The optional `--output` file uses `kube-actuary.admission-kind-smoke.v1` and
-records `clusterWrites: server-side-dry-run-only`, `localServer:
-loopback-only`, each command, exit code, and raw stdout/stderr. Keep this file
-as admission kind smoke evidence when moving the admission webhook entry from
-`VERIFY` to `DONE`.
-
-## Offline Verification
-
-```sh
-python3 -B scripts/verify_admission_webhook.py
-```
-
-The verifier checks the webhook manifest and exercises the smoke runner with
-fake kubectl. It does not require kind to be installed.
+These cases do not require webhook installation. A real webhook test needs
+a separate TLS endpoint. Treat availability, audit configuration, failure
+behavior and cleanup as live observations. [Admission design](admission.md)

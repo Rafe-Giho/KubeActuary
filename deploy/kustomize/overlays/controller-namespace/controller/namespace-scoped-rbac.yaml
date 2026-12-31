@@ -8,6 +8,7 @@ metadata:
 ---
 apiVersion: v1
 kind: ServiceAccount
+automountServiceAccountToken: false
 metadata:
   name: kubeactuary-controller
   namespace: kubeactuary-system
@@ -27,9 +28,6 @@ rules:
   - apiGroups: ["ops.kubeactuary.dev"]
     resources: ["operationcapsules"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["ops.kubeactuary.dev"]
-    resources: ["operationcapsules/status"]
-    verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

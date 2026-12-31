@@ -1,6 +1,6 @@
 # Contributing
 
-KubeActuary is a pre-GA, local-first evidence workflow for Kubernetes
+KubeActuary is a local-first evidence workflow for Kubernetes
 operations. Contributions should keep the safety boundary explicit.
 
 ## Safety Boundary
@@ -13,7 +13,7 @@ operations. Contributions should keep the safety boundary explicit.
 
 ## Development Checks
 
-Run the local verification suite before proposing changes:
+Run the local verification suite before proposing changes.
 
 ```sh
 python3 -B -m unittest discover -s tests
@@ -23,9 +23,13 @@ git diff --check
 For focused changes, also run the relevant targeted tests or examples for the
 files you touched.
 
+For optional style checks in the source tree, use `ruff check` and
+`ruff format --check` with the repository configuration. No Python package
+installation is necessary to run the CLI or the unit tests.
+
 ## Documentation
 
-Public behavior changes should update:
+Keep the following files aligned with public behavior.
 
 - README and README.ko when the public interface changes;
 - docs under `docs/` for workflow, safety, or release gates;

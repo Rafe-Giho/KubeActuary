@@ -1,7 +1,6 @@
 """Runtime contracts for the optional controller.
 
-The functions in this module are deterministic and dependency-free so they can
-be tested before a live Kubernetes controller process exists.
+Payloads are independent of the optional watch transport and of kubectl.
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from typing import Any
 
 from controller.reconcile import WATCH_RESOURCE
 
-
 COMPONENT = "kube-actuary-controller"
 DEFAULT_NAMESPACE = "kubeactuary-system"
 DEFAULT_LEASE_NAME = "kubeactuary-controller"
@@ -20,8 +18,8 @@ LEASE_RESOURCE = "leases.coordination.k8s.io"
 RESOURCE_BUDGET = {
     "idleCpuMillicoresLessThan": 50,
     "idleMemoryMiLessThan": 64,
-    "requests": {"cpu": "10m", "memory": "32Mi"},
-    "limits": {"cpu": "50m", "memory": "64Mi"},
+    "requests": {"cpu": "10m", "memory": "32Mi", "ephemeral-storage": "8Mi"},
+    "limits": {"cpu": "50m", "memory": "64Mi", "ephemeral-storage": "32Mi"},
 }
 CONTROLLER_SELECTOR = "app.kubernetes.io/name=kubeactuary,app.kubernetes.io/component=controller"
 
@@ -41,7 +39,7 @@ def health_payload(started_at: int | None = None, now: int | None = None) -> dic
     }
 
 
-def readiness_payload(rbac_mode: str = "namespace", leader_election: bool = True) -> dict[str, Any]:
+def readiness_payload(rbac_mode: str = "namespace", leader_election: bool = False) -> dict[str, Any]:
     if rbac_mode not in ("namespace", "cluster"):
         raise ValueError(f"invalid RBAC mode: {rbac_mode}")
     return {
@@ -65,11 +63,7 @@ def metrics_text(
     lines = [
         "# HELP kubeactuary_controller_info Controller build and watch metadata.",
         "# TYPE kubeactuary_controller_info gauge",
-        (
-            'kubeactuary_controller_info{component="'
-            f'{COMPONENT}",watch_resource="{WATCH_RESOURCE}"'
-            "} 1"
-        ),
+        (f'kubeactuary_controller_info{{component="{COMPONENT}",watch_resource="{WATCH_RESOURCE}"}} 1'),
         "# HELP kubeactuary_controller_reconcile_total Reconcile attempts.",
         "# TYPE kubeactuary_controller_reconcile_total counter",
         f"kubeactuary_controller_reconcile_total {reconcile_total}",
@@ -81,16 +75,10 @@ def metrics_text(
         f"kubeactuary_controller_gate_open_total {gate_open_total}",
         "# HELP kubeactuary_controller_idle_cpu_budget_millicores Idle CPU budget target.",
         "# TYPE kubeactuary_controller_idle_cpu_budget_millicores gauge",
-        (
-            "kubeactuary_controller_idle_cpu_budget_millicores "
-            f"{RESOURCE_BUDGET['idleCpuMillicoresLessThan']}"
-        ),
+        (f"kubeactuary_controller_idle_cpu_budget_millicores {RESOURCE_BUDGET['idleCpuMillicoresLessThan']}"),
         "# HELP kubeactuary_controller_idle_memory_budget_mebibytes Idle memory budget target.",
         "# TYPE kubeactuary_controller_idle_memory_budget_mebibytes gauge",
-        (
-            "kubeactuary_controller_idle_memory_budget_mebibytes "
-            f"{RESOURCE_BUDGET['idleMemoryMiLessThan']}"
-        ),
+        (f"kubeactuary_controller_idle_memory_budget_mebibytes {RESOURCE_BUDGET['idleMemoryMiLessThan']}"),
     ]
     return "\n".join(lines) + "\n"
 

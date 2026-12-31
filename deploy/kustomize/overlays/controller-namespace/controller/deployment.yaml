@@ -19,21 +19,25 @@ spec:
         app.kubernetes.io/component: controller
     spec:
       serviceAccountName: kubeactuary-controller
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: controller
-          image: ghcr.io/kubeactuary/kubeactuary-controller:0.9.5
-          imagePullPolicy: IfNotPresent
+          image: kubeactuary-controller:1.0.0
+          imagePullPolicy: Never
           command:
             - python3
             - /app/bin/kube-actuary-controller
           args:
             - serve
+            - --watch
+            - --namespace
+            - kubeactuary-system
             - --host
             - 0.0.0.0
             - --port
@@ -45,9 +49,11 @@ spec:
             requests:
               cpu: 10m
               memory: 32Mi
+              ephemeral-storage: 8Mi
             limits:
               cpu: 50m
               memory: 64Mi
+              ephemeral-storage: 32Mi
           livenessProbe:
             httpGet:
               path: /healthz

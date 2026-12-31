@@ -1,88 +1,75 @@
-# Kubernetes Compatibility
+# Kubernetes compatibility
 
-Source snapshot: 2026-07-06.
+Snapshot on 2026-12-29 UTC. The [upstream release table](https://kubernetes.io/releases/)
+lists the three maintenance branches below. The [version skew policy](https://kubernetes.io/releases/version-skew-policy/)
+allows kubectl within one minor of the API server, subject to tighter limits
+when multiple API server versions serve the cluster.
 
-This document records the compatibility target for the CRD alpha line. Provider
-support windows change over time, so refresh the source links before cutting a
-public release.
+| Track | Release schema used | Coverage |
+| --- | --- | --- |
+| N | [1.38.0](https://github.com/kubernetes/kubernetes/blob/v1.38.0/api/openapi-spec/swagger.json) | Offline schemas, native object validation, CRD upgrades, official client with simulated API |
+| N−1 | [1.37.4](https://github.com/kubernetes/kubernetes/blob/v1.37.4/api/openapi-spec/swagger.json) | Same checks |
+| N−2 | [1.36.8](https://github.com/kubernetes/kubernetes/blob/v1.36.8/api/openapi-spec/swagger.json) | Same checks |
 
-## Upstream Kubernetes
+The CLI and optional controller use a namespaced `ops.kubeactuary.dev/v1alpha1`
+CRD with `apiextensions.k8s.io/v1` and a status subresource. 1.38 stabilizes
+[streaming list initialization](https://kubernetes.io/docs/reference/using-api/api-concepts/#streaming-lists).
+The watcher can fall back to paginated reads. The stable `resource.k8s.io/v1`
+device types appear in all three snapshots. `scheduling.k8s.io/v1beta1`
+Workload and PodGroup paths appear in the 1.37 and 1.38 schemas. Availability
+depends on feature gates and configuration.
 
-Source: https://kubernetes.io/releases/version-skew-policy/
+The optional Gateway API and Inference Extension mappings use the v1
+definitions for GatewayClass, Gateway, HTTPRoute, GRPCRoute and InferencePool.
+GatewayClass is cluster-scoped. The other four are namespaced. The CLI
+recognizes these proposals without installing or watching these resources.
+Check [API availability and policy](landscape.md#shared-inference-routing)
+separately. These extensions are outside the built-in OpenAPI matrix.
 
-The Kubernetes project currently maintains release branches for the most recent
-three minor releases:
+## Provider targets
 
-- `1.36`
-- `1.35`
-- `1.34`
-
-KubeActuary v0.3.x uses those versions as the upstream CRD validation target:
-
-| Track | Minor |
+| Environment | Source and release planning implication |
 | --- | --- |
-| N | `1.36` |
-| N-1 | `1.35` |
-| N-2 | `1.34` |
+| EKS | [AWS support calendar](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html) listed 1.35–1.37 in standard support. The overlap with this matrix was 1.36–1.37. |
+| GKE | [Google release channels](https://docs.cloud.google.com/kubernetes-engine/docs/release-schedule) showed 1.38 on Rapid in December, with other channels later. Verify channel and region at review time. |
+| AKS | [Azure support calendar](https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions) listed 1.37 GA in October and projected 1.38 GA in February 2027. Preview and LTS differ from GA. |
+| kind, minikube, MicroK8s, k3s | Match the underlying server minor, enabled APIs and client skew. Distribution behavior has not been measured. |
 
-The CRD uses `apiextensions.k8s.io/v1`, a namespaced resource, and `status`
-subresource support. It avoids conversion webhooks and admission dependencies
-in the alpha contract.
+Run `python3 -B bin/kube-actuary doctor --server-version v1.38.0` to compare a
+supplied server version with the local client. This command performs no server
+lookup. A version warning does not prevent local drafting or offline review.
+[Validation scope](conformance.md) distinguishes a schema target from tested
+provider support.
 
-## Managed Kubernetes
+## Checking a context
 
-### Amazon EKS
+These plans make no Kubernetes or cloud calls. Use a reviewed context name.
 
-Source: https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html
+```sh
+bin/kube-actuary compatibility --provider eks --context review --stage install
+bin/kube-actuary compatibility --provider kind --context review --namespace review
+```
 
-As of this snapshot:
+The unified `kube-actuary.compatibility.v1` report replaces earlier private
+provider-specific workflows. Its provider field is a label supplied by the
+operator. A plan has `mode=plan`, `clusterAccess=none` and `ok=null`.
+Use `--out FILE` to save it outside the source tree. Keep context and
+namespace metadata private.
 
-- standard support: `1.36`, `1.35`, `1.34`, `1.33`
-- extended support: `1.32`, `1.31`, `1.30`
+Only add `--run` for a previously authorized target. This invokes trusted
+kubectl and any configured authentication plugins using `--context`
+on every call. It never changes the active kubeconfig context, provisions
+infrastructure or runs a cloud CLI. Version checks come first. An unreadable
+version stops the probe. A version outside the matrix or client skew is
+reported as a warning and needs separate review.
 
-EKS standard support runs for 14 months after an EKS version release, then
-extended support runs for 12 months.
+| Stage | Scope of the probe |
+| --- | --- |
+| `install` | Server-side dry-run of the exact shipped CRD on stdin. Requires appropriate cluster-scoped rights. Does not install the CRD. |
+| `runtime` (default) | Explain the installed action schema and check get, list and watch authorization for OperationCapsules in one namespace. `--status-writes` additionally queries patch authorization on the status subresource. |
 
-### Google Kubernetes Engine
-
-Source: https://cloud.google.com/kubernetes-engine/docs/release-schedule
-
-GKE support depends on release channel enrollment. The release schedule lists
-minor-version availability, auto-upgrade timing, end of standard support, and
-end of extended support. Dates are best-effort predictions and should be
-refreshed before a public release.
-
-As of this snapshot, GKE lists `1.36` in the release schedule, and versions
-`1.29` and earlier are out of support.
-
-### Azure Kubernetes Service
-
-Source: https://learn.microsoft.com/en-us/azure/aks/supported-kubernetes-versions
-
-As of this snapshot:
-
-- GA table includes `1.32`, `1.33`, `1.34`, `1.35`, `1.36`, and projected `1.37`
-- AKS follows a 12-month support policy for GA Kubernetes versions
-- LTS requires explicit enablement
-
-## Local Validation Scope
-
-The local v0.3.1 smoke check verifies:
-
-- CRD API version is `apiextensions.k8s.io/v1`
-- CRD version is `v1alpha1`
-- resource is namespaced
-- status subresource is enabled
-- frozen v0.3 fields are present
-- condition types are present
-- this compatibility document contains current source links and upstream
-  N/N-1/N-2 minors
-
-Live kind/minikube validation remains a follow-up matrix check because it
-requires Kubernetes binaries and cluster startup outside the current stdlib-only
-CLI path.
-
-Managed provider validation uses `scripts/run_managed_kubernetes_smoke.py`.
-The local verifier checks EKS, GKE, and AKS plan/evidence output offline; actual
-provider support still requires one captured run report per approved provider
-context.
+The runtime check describes the caller's permissions. Run it with the identity
+under review. The output includes structured outcomes and version information
+without raw subprocess output. Exit 0 means a plan was generated or all probe
+checks passed. Require `mode=probe`, `ok=true` and a trusted report source
+before recording an observation. Neither stage applies workloads.

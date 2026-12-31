@@ -1,0 +1,224 @@
+{
+  "apiVersion": "kubeactuary.dev/v0alpha1",
+  "kind": "OperationCapsule",
+  "metadata": {
+    "createdAt": "2026-07-05T00:00:00Z",
+    "example": true,
+    "id": "opcap-example-admission"
+  },
+  "spec": {
+    "actor": "system:serviceaccount:ai-agents:codex",
+    "intent": "apply the KubeActuary demo ConfigMap after collecting preflight evidence",
+    "kubeContext": "demo",
+    "manifestPath": "tests/fixtures/admission/manifest.json",
+    "manifestSha256": "1ded3efaa96b22eaaaef161509c144152baf752b2bec9cc8be0dcf942ac0fe5d",
+    "postChecks": [
+      "affected resources become Ready or Healthy",
+      "no new warning events for affected resources"
+    ],
+    "proposedCommand": null,
+    "requiredEvidence": [
+      {
+        "description": "human-readable intent reviewed",
+        "id": "intent"
+      },
+      {
+        "description": "command or manifest target reviewed",
+        "id": "parsed-target"
+      },
+      {
+        "description": "authorization for the proposed change",
+        "id": "write-auth"
+      },
+      {
+        "description": "server-side dry-run succeeded",
+        "id": "server-dry-run"
+      },
+      {
+        "description": "proposed change inspected with diff",
+        "id": "diff"
+      },
+      {
+        "description": "explicit rollback command or manifest",
+        "id": "rollback"
+      },
+      {
+        "description": "post-change health checks declared",
+        "id": "post-checks"
+      }
+    ],
+    "risk": {
+      "level": "medium",
+      "reasons": [
+        "cluster state may be modified"
+      ]
+    },
+    "rollback": {
+      "manifestPath": "examples/configmap-demo.rollback.yaml",
+      "manifestSha256": "737d9a274835e16c83272b8c9f74c84ca874bb02aa5896bf9dadf732e391c3d5",
+      "provided": true,
+      "required": true
+    },
+    "target": {
+      "allNamespaces": false,
+      "allSelected": false,
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "modifiesCluster": true,
+      "name": "kubeactuary-demo",
+      "namespace": "default",
+      "resource": "configmaps",
+      "scope": "namespace",
+      "verb": "manifest",
+      "watch": false
+    }
+  },
+  "status": {
+    "evidence": {
+      "diff": {
+        "actor": "ci",
+        "attachedAt": "2026-07-05T00:03:00Z",
+        "collector": "kubectl-diff",
+        "command": [
+          "kubectl",
+          "diff",
+          "-f",
+          "-",
+          "--context",
+          "demo",
+          "-n",
+          "default"
+        ],
+        "diffFound": true,
+        "exitCode": 1,
+        "ok": true,
+        "reason": "diff-found",
+        "source": "tests/fixtures/admission/manifest.json",
+        "sourceSha256": "1ded3efaa96b22eaaaef161509c144152baf752b2bec9cc8be0dcf942ac0fe5d",
+        "subjectDigest": "sha256:b2fff5312776847f94c69e1efb16092a3f9ca46a9315b62f363e45d1e84ef725",
+        "summary": "Example only. diff-found: kubectl diff returned 1"
+      },
+      "intent": {
+        "actor": "reviewer",
+        "attachedAt": "2026-07-05T00:01:00Z",
+        "ok": true,
+        "subjectDigest": "sha256:b2fff5312776847f94c69e1efb16092a3f9ca46a9315b62f363e45d1e84ef725",
+        "summary": "Example only. intent reviewed"
+      },
+      "parsed-target": {
+        "actor": "reviewer",
+        "attachedAt": "2026-07-05T00:01:30Z",
+        "ok": true,
+        "subjectDigest": "sha256:b2fff5312776847f94c69e1efb16092a3f9ca46a9315b62f363e45d1e84ef725",
+        "summary": "Example only. manifest target reviewed"
+      },
+      "post-checks": {
+        "actor": "ci",
+        "attachedAt": "2026-07-05T00:05:00Z",
+        "checks": [
+          "affected resources become Ready or Healthy",
+          "no new warning events for affected resources"
+        ],
+        "collector": "health-plan",
+        "inapplicable": false,
+        "ok": true,
+        "reason": "health-plan",
+        "subjectDigest": "sha256:b2fff5312776847f94c69e1efb16092a3f9ca46a9315b62f363e45d1e84ef725",
+        "summary": "Example only. health-plan: 2 post-change health check(s) declared"
+      },
+      "rollback": {
+        "actor": "ci",
+        "attachedAt": "2026-07-05T00:04:00Z",
+        "collector": "rollback-plan",
+        "ok": true,
+        "reason": "rollback-manifest",
+        "rollbackType": "manifest",
+        "source": "examples/configmap-demo.rollback.yaml",
+        "sourceSha256": "737d9a274835e16c83272b8c9f74c84ca874bb02aa5896bf9dadf732e391c3d5",
+        "subjectDigest": "sha256:44e23ec0042727a63539d6a937e9b5e3a44e7be3fa4882e737386a1cb7b4456f",
+        "summary": "Example only. rollback-manifest: rollback manifest recorded"
+      },
+      "server-dry-run": {
+        "actor": "ci",
+        "attachedAt": "2026-07-05T00:02:00Z",
+        "collector": "kubectl-server-dry-run",
+        "command": [
+          "kubectl",
+          "apply",
+          "--dry-run=server",
+          "-f",
+          "-",
+          "--context",
+          "demo",
+          "-n",
+          "default"
+        ],
+        "exitCode": 0,
+        "ok": true,
+        "reason": "command-ok",
+        "source": "tests/fixtures/admission/manifest.json",
+        "sourceSha256": "1ded3efaa96b22eaaaef161509c144152baf752b2bec9cc8be0dcf942ac0fe5d",
+        "subjectDigest": "sha256:b2fff5312776847f94c69e1efb16092a3f9ca46a9315b62f363e45d1e84ef725",
+        "summary": "Example only. command-ok: kubectl apply returned 0"
+      },
+      "write-auth": {
+        "actor": "ci",
+        "attachedAt": "2026-07-05T00:02:30Z",
+        "collector": "kubectl-auth-can-i",
+        "command": [
+          "kubectl",
+          "auth",
+          "can-i",
+          "patch",
+          "configmaps/kubeactuary-demo",
+          "--context",
+          "demo",
+          "-n",
+          "default"
+        ],
+        "commands": [
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "get",
+            "configmaps/kubeactuary-demo",
+            "--context",
+            "demo",
+            "-n",
+            "default"
+          ],
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "create",
+            "configmaps",
+            "--context",
+            "demo",
+            "-n",
+            "default"
+          ],
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "patch",
+            "configmaps/kubeactuary-demo",
+            "--context",
+            "demo",
+            "-n",
+            "default"
+          ]
+        ],
+        "exitCode": 0,
+        "ok": true,
+        "reason": "command-ok",
+        "subjectDigest": "sha256:b2fff5312776847f94c69e1efb16092a3f9ca46a9315b62f363e45d1e84ef725",
+        "summary": "Example only. command-ok: 3 authorization check(s) attempted"
+      }
+    },
+    "observations": [],
+    "state": "verified"
+  }
+}

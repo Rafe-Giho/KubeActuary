@@ -1,44 +1,61 @@
-# Helm Smoke
+# Rendering the Helm chart
 
-This runbook defines the v0.5.0 Helm chart smoke path. The default command only
-prints the plan and does not contact a cluster.
-
-## Plan Mode
+These commands stay local. `--include-crds` makes the CRD visible in output.
 
 ```sh
-python3 -B scripts/run_helm_smoke.py
-python3 -B scripts/run_helm_smoke.py --output /tmp/kubeactuary-helm-plan.json
+helm lint charts/kubeactuary --strict
+helm template review charts/kubeactuary --include-crds --namespace review
+helm template review charts/kubeactuary --include-crds --namespace review \
+  --set controller.enabled=true
+helm template review charts/kubeactuary --include-crds --namespace review \
+  --set controller.enabled=true --set controller.statusWrites=true
 ```
 
-Plan mode prints:
+| Settings | Expected objects and permissions |
+| --- | --- |
+| Defaults | CRD only |
+| Controller enabled | One Deployment and ServiceAccount, Role, RoleBinding and ingress NetworkPolicy. Only get, list and watch on OperationCapsules. |
+| `controller.statusWrites=true` | Also patch on `operationcapsules/status` and `--execute` on the controller |
+| `controller.rbac.scope=cluster` | ClusterRole and ClusterRoleBinding instead of namespaced access. All capsule namespaces become visible. |
 
-- `helm template` with the controller disabled;
-- `helm template` with the controller enabled;
-- `kubectl apply --dry-run=server` for the chart CRD;
-- `helm install --dry-run --debug` with the controller enabled.
+`controller.namespace` defaults to the release namespace. The chart expects
+that namespace to exist. The pod opts into the service account token. The
+service account disables automount for other pods. No admission registration
+is included. Use a single controller for each scope.
 
-## Run Mode
+The image defaults to a locally loaded `kubeactuary-controller:1.0.0` with
+`Never` pull policy. [Build it](controller.md) before use. For a registry,
+select a trusted `controller.image.repository` and `controller.image.digest`
+and set `controller.image.pullPolicy` appropriately. A nonempty digest
+takes precedence over the tag. Boolean settings require actual booleans.
 
-Run mode requires Helm, kubectl, and a disposable or explicitly approved test
-cluster context:
+## Controller networking
+
+The default [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+selects controller pods. It adds no ingress allowances. Node-local kubelet
+probes are exempt under Kubernetes network policy semantics. A remote metrics
+collector needs its own policy allowing TCP port 8080 from approved sources.
+This requires a CNI that enforces network policies. Allowances from other
+matching policies are additive.
+
+The controller connects directly to the API service address using TLS.
+By default egress follows the namespace environment. To restrict it, supply
+the API destinations as observed by the network plugin. The example uses
+documentation addresses. Replace both addresses and ports with verified
+values for your cluster.
 
 ```sh
-python3 -B scripts/run_helm_smoke.py --run --output /tmp/kubeactuary-helm-smoke.json
+helm template review charts/kubeactuary --set controller.enabled=true \
+  --set-json 'controller.networkPolicy.apiServerEndpoints=[{"ip":"192.0.2.1","port":443},{"ip":"2001:db8::1","port":6443}]'
 ```
 
-The run does not persist chart resources. It uses Helm dry-run and Kubernetes
-server-side dry-run checks only.
+Each endpoint permits a single IPv4 or IPv6 host and TCP port. Service
+address translation can occur before or after filtering. Check the CNI
+and all API endpoints, including failover addresses, before enabling this
+setting. Incorrect destinations can prevent synchronization. Restore the
+last working set or clear the list to remove this policy's egress restriction.
+To delegate all filtering to existing policies, keep the list empty and set
+`controller.networkPolicy.enabled=false`.
 
-The optional `--output` file uses `kube-actuary.helm-smoke.v1` and records the
-release name, namespace, chart, mode, `clusterWrites: dry-run-only`, each
-command, exit code, and raw stdout/stderr. Keep this file as Helm install path
-evidence when moving the Helm chart entry from `VERIFY` to `DONE`.
-
-## Offline Verification
-
-```sh
-python3 -B scripts/verify_helm_chart.py
-```
-
-The verifier checks the chart contract and exercises the smoke runner with fake
-Helm and kubectl binaries. It does not require Helm to be installed.
+Compare the rendered YAML with the approved RBAC boundary before installation.
+[CRD upgrades and rollback](crd-upgrade-rollback.md) require separate review.

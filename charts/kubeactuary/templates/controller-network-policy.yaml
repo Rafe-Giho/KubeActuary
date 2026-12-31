@@ -1,0 +1,33 @@
+{{- $policy := .Values.controller.networkPolicy }}
+{{- if and $policy.apiServerEndpoints (not $policy.enabled) }}
+{{- fail "controller.networkPolicy.apiServerEndpoints requires an enabled network policy" }}
+{{- end }}
+{{- if and .Values.controller.enabled $policy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.controller.serviceAccount.name | quote }}
+  namespace: {{ default .Release.Namespace .Values.controller.namespace | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kubeactuary
+      app.kubernetes.io/component: controller
+  policyTypes:
+    - Ingress
+    {{- if $policy.apiServerEndpoints }}
+    - Egress
+    {{- end }}
+  ingress: []
+  {{- if $policy.apiServerEndpoints }}
+  egress:
+    {{- range $policy.apiServerEndpoints }}
+    - to:
+        - ipBlock:
+            cidr: {{ printf "%s/%d" .ip (ternary 128 32 (contains ":" .ip)) | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .port }}
+    {{- end }}
+  {{- end }}
+{{- end }}

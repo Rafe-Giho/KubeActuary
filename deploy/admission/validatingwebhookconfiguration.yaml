@@ -17,6 +17,13 @@ webhooks:
     namespaceSelector:
       matchLabels:
         kubeactuary.dev/admission: enabled
+    matchConditions:
+      - name: ai-writer
+        expression: >-
+          request.userInfo.username.startsWith('system:serviceaccount:ai-agents:') ||
+          'kubeactuary.dev/ai-writers' in request.userInfo.groups
+      - name: exclude-capsules
+        expression: "request.resource.group != 'ops.kubeactuary.dev'"
     rules:
       - apiGroups:
           - "*"
@@ -25,11 +32,10 @@ webhooks:
         operations:
           - CREATE
           - UPDATE
-          - PATCH
           - DELETE
         resources:
-          - "*/*"
-        scope: "*"
+          - "*"
+        scope: Namespaced
     clientConfig:
       service:
         namespace: kubeactuary-system

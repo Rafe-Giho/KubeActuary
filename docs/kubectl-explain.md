@@ -1,64 +1,20 @@
-# kubectl explain Quality Checks
+# Inspecting CRD field documentation
 
-KubeActuary's CRD should be readable through `kubectl explain`. The alpha CRD
-uses OpenAPI descriptions for the fields that an operator is most likely to
-inspect during review.
+Offline, read `spec.versions[0].schema.openAPIV3Schema` in the
+[CRD](../deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml).
+Check descriptions, scope, evidence types, status conditions and the
+[rendered example](../examples/operationcapsule-scale.yaml).
 
-## Offline Check
-
-```sh
-python3 -B scripts/verify_crd_explain_quality.py
-```
-
-Expected:
-
-```text
-crd-explain-quality: passed
-```
-
-## Live Cluster Smoke
-
-Use a disposable cluster:
+On an authorized test server with the CRD already established, use a trusted
+context named by `CONTEXT`. These commands query discovery and OpenAPI data.
 
 ```sh
-kubectl apply --server-side \
-  -f deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml
-
-kubectl explain operationcapsule
-kubectl explain operationcapsule.spec
-kubectl explain operationcapsule.spec.proposedAction
-kubectl explain operationcapsule.spec.evidence
-kubectl explain operationcapsule.spec.rollback
-kubectl explain operationcapsule.status
-kubectl explain operationcapsule.status.conditions
+kubectl --context "$CONTEXT" explain operationcapsule
+kubectl --context "$CONTEXT" explain operationcapsule.spec.proposedAction
+kubectl --context "$CONTEXT" explain operationcapsule.spec.evidence
+kubectl --context "$CONTEXT" explain operationcapsule.status.conditions
 ```
 
-Expected quality:
-
-- root explain output describes an evidence-carrying Kubernetes operation;
-- `spec` describes the operation contract and evidence requirements;
-- `spec.proposedAction` states that KubeActuary records but does not execute
-  the proposed action;
-- `spec.evidence` describes embedded collector/reviewer evidence summaries;
-- `spec.rollback` describes explicit rollback evidence;
-- `status` describes gate state, digest, and evidence gaps;
-- `status.conditions` describes Kubernetes-style condition mapping.
-
-## Fields Covered
-
-The offline check requires descriptions for:
-
-- `spec`
-- `spec.intent`
-- `spec.actor`
-- `spec.proposedAction`
-- `spec.risk`
-- `spec.requiredEvidence`
-- `spec.evidence`
-- `spec.postChecks`
-- `spec.rollback`
-- `status`
-- `status.phase`
-- `status.gate`
-- `status.digest`
-- `status.conditions`
+Expect the `ops.kubeactuary.dev/v1alpha1` API and descriptions matching the
+deployed schema. If discovery lags, check establishment and the client cache
+before judging a schema change. [CRD design](crd-design.md)

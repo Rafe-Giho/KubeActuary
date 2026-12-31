@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kubeactuary.dev/schemas/decision.v1.schema.json",
+  "title": "KubeActuary advisory decision",
+  "type": "object",
+  "required": [
+    "schemaVersion", "ok", "gate", "missingEvidence", "failedEvidence",
+    "errors", "rollbackReady", "expired", "executionAllowed"
+  ],
+  "properties": {
+    "schemaVersion": {"const": "kube-actuary.decision.v1"},
+    "ok": {"type": "boolean"},
+    "gate": {"enum": ["open", "closed"]},
+    "missingEvidence": {"type": "array", "items": {"type": "string"}},
+    "failedEvidence": {"type": "array", "items": {"type": "string"}},
+    "errors": {"type": "array", "items": {"type": "string"}},
+    "rollbackReady": {"type": "boolean"},
+    "expired": {"type": "boolean"},
+    "executionAllowed": {"const": false},
+    "id": {"type": "string"},
+    "risk": {"enum": ["low", "medium", "high", "critical"]},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "operationDigest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "receiptDigest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "required": ["id", "risk", "digest", "operationDigest", "receiptDigest"],
+    "properties": {
+      "gate": {"const": "open"},
+      "expired": {"const": false},
+      "rollbackReady": {"const": true},
+      "missingEvidence": {"maxItems": 0},
+      "failedEvidence": {"maxItems": 0},
+      "errors": {"maxItems": 0}
+    }
+  },
+  "else": {"properties": {"gate": {"const": "closed"}}}
+}

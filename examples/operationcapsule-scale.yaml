@@ -1,42 +1,53 @@
-apiVersion: ops.kubeactuary.dev/v1alpha1
-kind: OperationCapsule
-metadata:
-  name: scale-checkout-api
-  namespace: prod
+apiVersion: "ops.kubeactuary.dev/v1alpha1"
+kind: "OperationCapsule"
 spec:
-  intent: increase checkout API capacity for expected traffic
+  intent: "increase API capacity for checkout traffic"
   actor:
-    type: ai-agent
-    name: codex
+    type: "ai-agent"
+    name: "ai-agent"
   proposedAction:
-    command: kubectl scale deployment checkout-api --replicas=6 -n prod
-    verb: scale
-    resource: deployments
-    name: checkout-api
-    namespace: prod
+    verb: "scale"
+    resource: "deployment"
+    name: "checkout-api"
+    namespace: "prod"
+    scope: "namespace"
+    modifiesCluster: true
+    allNamespaces: false
+    allSelected: false
+    watch: false
+    command: "kubectl scale deployment checkout-api --replicas=6 -n prod"
+    kubeContext: "demo"
   risk:
-    level: high
+    level: "high"
     reasons:
-      - production namespace
-      - workload replica count change
-  requiredEvidence:
-    - intent
-    - parsed-target
-    - write-auth
-    - server-dry-run
-    - diff
-    - rollback
-    - post-checks
-    - blast-radius
-    - owner-approval
-  evidence:
-    - id: intent
-      ok: true
-      summary: user intent is explicit and scoped to checkout-api capacity
-      actor: platform-reviewer
-      attachedAt: "2026-07-01T00:00:00Z"
+      - "cluster state may be modified"
+      - "namespace 'prod' is sensitive"
   rollback:
     required: true
-    command: kubectl scale deployment checkout-api --replicas=3 -n prod
-  ttlSecondsAfterFinished: 86400
-
+    provided: false
+  requiredEvidence:
+    - "intent"
+    - "parsed-target"
+    - "write-auth"
+    - "server-dry-run"
+    - "diff"
+    - "rollback"
+    - "post-checks"
+    - "blast-radius"
+    - "owner-approval"
+  postChecks:
+    - "affected resources become Ready or Healthy"
+    - "no new warning events for affected resources"
+    - "rollout status succeeds"
+  evidence:
+    []
+metadata:
+  name: "scale-checkout-api"
+  namespace: "prod"
+  labels:
+    kubeactuary.dev/source: "local-capsule"
+  annotations:
+    kubeactuary.dev/capsule-id: "opcap-example-scale-prod"
+    kubeactuary.dev/capsule-created-at: "2026-07-01T00:00:00Z"
+    kubeactuary.dev/capsule-digest: "sha256:56e9665c28e475b77dbdb18bbcc963f580dacc5599791917168d22526e2672de"
+    kubeactuary.dev/operation-digest: "sha256:8c4166a241a4f550a0ddf526dfe5a349586afd6f6d38e40f0bf28fc34c9d7885"

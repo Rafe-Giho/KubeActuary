@@ -1,62 +1,49 @@
-# Project Assessment
+# KubeActuary v1.0.0 재평가
 
-Snapshot date: 2026-07-05.
+한국 시간 2026년 12월 30일에 [v0.9.5 소스](https://github.com/Rafe-Giho/KubeActuary/tree/67f2588)를 기준으로 평가했다. 기술 자료의 기준일은 12월 29일 UTC다.
 
-## Current Maturity
+## 결론
 
-KubeActuary is at an alpha seed stage moving toward v0.2.0.
+KubeActuary의 핵심 가치는 **운영자가 검토한 대상과 실제 검증한 대상을 연결하는 것**이다.
+예를 들어 CI에서 승인한 ConfigMap이 그 뒤 수정됐다면, 승인 파일이 남아 있어도 변경된 바이트로 진행하면 안 된다.
+v1.0.0에서 이 조건을 로컬 CLI, GitOps 검토, 에이전트 도구, 선택형 컨트롤러가 공유한다.
+기본 경로에는 모델, 상주 프로세스, 패키지 설치, 클러스터 쓰기 권한이 필요 없다.
 
-What is real:
+## 기준 버전에서 확인한 문제와 조치
 
-- local CLI exists and runs with only Python standard library;
-- operation capsules can be drafted, inspected, verified, and gated;
-- manual evidence can be attached;
-- `kubectl auth can-i` evidence can be collected without executing the proposed
-  operation;
-- server-side dry-run and `kubectl diff` evidence can be collected for
-  manifest-based operations;
-- rollback command/manifest and health-plan evidence can be attached;
-- deterministic capsule spec digests can be printed and added to rendered CRD
-  annotations;
-- local capsule JSON can be rendered as a Kubernetes `OperationCapsule` CRD
-  object;
-- a CRD seed exists;
-- Helm, Kustomize, release archive, and Krew manifest generation paths exist
-  with offline verifiers;
-- tests cover the main local workflow.
+| 우선순위 | v0.9.5 관찰 결과 | v1.0.0 변경과 확인 기준 |
+| --- | --- | --- |
+| 최우선 | 빈 필수 목록, 누락된 `ok`, 낮춰 쓴 위험도를 신뢰할 수 있었다. | 구조를 먼저 검사하고 최소 증거와 위험도를 다시 산출한다. 성공은 불리언 `true`만 인정한다. |
+| 최우선 | 같은 파일 경로에 다른 내용이 들어와도 의도와 증거를 연결하기 어려웠다. | 초안에 원본 SHA-256을 기록한다. 수집기는 검사한 바이트를 그대로 전달한다. 최종 CI에서는 원본·롤백 파일과 신뢰 경로의 해시를 대조한다. |
+| 최우선 | 매니페스트 권한 검사가 `manifest resource`를 사용했다. | 종류·범위·이름을 확인하고 실제 API 동사의 권한을 검사한다. 지원하지 않는 입력은 성공으로 추정하지 않는다. |
+| 최우선 | CLI와 컨트롤러의 롤백 판정과 해시 범위가 달랐다. | 같은 판정 코드와 공통 작업 해시를 사용한다. 승인 후 롤백이 바뀌면 재승인이 필요하다. |
+| 높음 | 에이전트용 안내 외에 공개 트리에서 재현할 수 있는 MCP·정책 통합이 부족했다. | 메모리 안에서만 동작하는 MCP 도구 5개와 정책 보고서 5종을 지원한다. 에이전트 메모는 승인으로 집계하지 않는다. |
+| 높음 | 컨트롤러 배포는 상태 확인 서버만 실행했다. 매회 같은 상태를 패치할 수 있었다. | CRD 전용 스트리밍 감시, 재연결, 버전 충돌 처리와 상태 변경 시에만 동작하는 패치를 추가했다. 실제 쓰기는 명시적 선택이다. |
+| 높음 | 웹훅 규칙에 유효하지 않은 `PATCH`가 있었고 읽기 예제를 쓰기 허용 사례로 썼다. | 선택형 CEL 경고·감사 정책을 제공한다. 로컬 판정은 신뢰한 JSON과 요청 객체 전체, 사용자, 대상, 게이트를 대조한다. |
+| 높음 | 문서와 테스트가 Git에 없는 내부 스크립트를 참조했다. 릴리스 모듈 전체가 건너뛰어졌다. | 테스트를 공개 소스로 재구성하고, 분리한 디렉터리에 실제 패키지를 풀어 동작을 확인한다. |
+| 높음 | 제공자별 점검이 비공개 스크립트에 의존하고 원본 로그를 보관했다. | 공개 CLI의 `compatibility`로 설치 전·후 점검 계획을 생성한다. 명시적 실행은 선택한 컨텍스트에만 접근하며 원문 출력은 저장하지 않는다. |
+| 보통 | 로컬 HTTP 서버가 시작할 때 역방향 이름 조회를 기다렸다. | 주소와 포트만 사용한다. 동일한 로컬 환경에서 시작 대기 시간이 35.103초에서 0.097초로 줄었다. |
 
-What is not real yet:
+## 검증에서 추가로 드러난 개선점
 
-- no controller;
-- no admission webhook;
-- no direct Kubernetes write execution;
-- no live Helm/Krew install validation;
-- no production MCP packaging; client config guidance now exists.
+- 승인된 원본과 롤백 파일은 경로가 같아도 한 바이트가 바뀌면 차단된다. 롤백 파일이 다르면 준비 상태도 거짓으로 표시한다. 증거 작성자만 바뀐 경우는 보호된 전체 기록 해시로 확인한다.
+- Kubernetes 1.36.8, 1.37.4, 1.38.0의 공식 검증 코드에서 구버전 두 종류의 CRD 업그레이드는 허용됐다. 반대로 예전 스키마는 새 예제 6건 모두의 일부 필드를 제거했다. 복구할 때는 [컨트롤러만 이전 버전으로 돌리고 CRD는 보존](crd-upgrade-rollback.md)한다.
+- 컨트롤러 감시를 켜고 로컬 HTTPS 모의 API에 연결한 65.4초 동안 평균 CPU는 2.44m, 최대 메모리는 29.05MiB였다. 연속 부하에서는 CPU 사용량이 크게 증가한다. 이 결과로 실제 컨테이너 한도 안에서의 처리 속도를 보장할 수는 없다.
+- 정책 도구 5종의 실제 결과를 대조했다. kube-score 결과에 따라 그룹 ID, 임시 저장소 요청·한도, 컨트롤러 수신 정책을 추가했다. 오프라인 구성은 로컬 이미지와 기존 송신 경로를 유지한다. 레지스트리와 API 주소를 확인한 환경에서는 [Helm 네트워크 설정](helm-smoke.md#controller-networking)으로 송신 범위를 좁힐 수 있다.
 
-## Self-Evaluation
+## 기술 방향과 제품 선택
 
-| Area | Score | Reason |
-| --- | ---: | --- |
-| Idea clarity | 8/10 | The evidence-carrying operation capsule model is clear and differentiated. |
-| Local CLI utility | 8/10 | The local proposal/evidence/gate workflow has the core v0.2 collectors. |
-| Kubernetes-native path | 7/10 | CRD, render flow, controller contracts, RBAC, and packaging paths exist; live controller is not deployed. |
-| Safety model | 8/10 | No direct write execution, model-free default, and evidence gate are explicit. |
-| Documentation | 7/10 | README and design docs are now usable; contributor/release docs are still missing. |
-| Test coverage | 7/10 | Core CLI and collector paths are tested; schema and CRD semantic validation can improve. |
-| Release readiness | 7/10 | v0.2.0 has repeatable local release checks and packaging seeds, but live install validation remains. |
+- [Kubernetes 릴리스](https://kubernetes.io/releases/)와 [API 감시 계약](https://kubernetes.io/docs/reference/using-api/api-concepts/)에 따라 1.36~1.38을 대상으로 삼았다. 초기 이벤트와 북마크를 사용하고, 필요하면 페이지 단위 목록 조회 후 감시를 이어 간다.
+- [DRA](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/)와 [그룹 스케줄링](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/)의 영향 범위를 고려해 장치 할당과 워크로드 그룹 변경을 높은 위험으로 다룬다. GPU를 조회하거나 예약하지 않는다.
+- [CNCF가 12월 28일 게재한 멀티테넌트 추론 사례](https://www.cncf.io/blog/2026/12/28/policy-as-code-for-multi-tenant-ai-inference-with-kyverno-and-the-gateway-api/)는 경로를 바꿀 권한과 특정 모델로 요청을 보낼 권한이 다를 수 있음을 보여준다. Gateway API와 InferencePool 변경에는 소유자 승인을 요구한다. 실제 허용 모델·비용·테넌트 경계는 별도 정책 엔진이 판정해야 한다.
+- [CNCF의 2026년 11월 발표](https://www.cncf.io/announcements/2026/11/10/cncf-hits-major-milestones-with-global-community-growth-record-industry-investment-and-a-new-generation-of-projects-to-build-ai-systems-in-production/)와 [kagent](https://www.cncf.io/projects/kagent/)는 에이전트 운영과 격리가 별도 인프라로 발전하는 사례다. KubeActuary는 도구 간 전달이 가능한 증거와 검토 절차에 집중한다.
+- [MCP 명세](https://modelcontextprotocol.io/specification/2026-07-28/changelog)를 따라 요청별 버전 정보와 `server/discover`를 지원한다. 모델이 제안한 문자열을 명령으로 해석하거나 승인자 신원으로 사용하지 않는다.
+- [OpenGitOps 원칙](https://opengitops.dev/)에 맞춰 캡슐·변경 파일·판정 결과를 같은 검토 단위에 둔다. 승인 뒤의 동기화는 운영자가 지정한 별도 시스템이 담당한다.
 
-Overall: KubeActuary is good enough for a v0.2.0 alpha if the goal is a
-local-first evidence collector CLI and spec seed. It is not yet a cluster
-automation product.
+## 남는 한계
 
-## Next Work
+편집 가능한 JSON의 해시와 승인자 이름만으로 작성자 신원을 증명할 수 없다. 신뢰된 CI 보관소, 보호된 리뷰, 별도 권한으로 검증한 해시가 필요하다.
+권한 검사는 수집 시점의 계정과 컨텍스트에 한정된다. 사전 점검 이후의 상태 변화나 롤백 성공을 보장하지 않는다.
+검증 범위와 직접 실행하지 않은 항목은 [검증 기록](completion-audit.md)에 구분했다.
 
-Priority order:
-
-1. Add live install validation for Helm, Krew, and lightweight clusters.
-2. Add a minimal read-only controller that watches only `OperationCapsule`.
-3. Add release signing on top of deterministic digests and provenance.
-4. Add production MCP packaging guidance after live client validation.
-5. Add optional admission webhook for AI-originated write identities.
-6. Add richer adapter remediation hints and source excerpts.
-7. Add signature support on top of deterministic capsule digests.
+[기술 조사](landscape.md) · [개발 계획](roadmap.md) · [검증과 배포 경계](release-checklist.md)

@@ -1,0 +1,43 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: capsule-reference.ops.kubeactuary.dev
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["*"]
+        scope: Namespaced
+  matchConditions:
+    - name: ai-writer
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:ai-agents:') ||
+        'kubeactuary.dev/ai-writers' in request.userInfo.groups
+    - name: exclude-capsules
+      expression: "request.resource.group != 'ops.kubeactuary.dev'"
+  variables:
+    - name: subject
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: >-
+        has(variables.subject.metadata.annotations) &&
+        'kubeactuary.dev/capsule' in variables.subject.metadata.annotations &&
+        variables.subject.metadata.annotations['kubeactuary.dev/capsule'].matches('^opcap-[A-Za-z0-9._-]+$') &&
+        'kubeactuary.dev/capsule-digest' in variables.subject.metadata.annotations &&
+        variables.subject.metadata.annotations['kubeactuary.dev/capsule-digest'].matches('^sha256:[0-9a-f]{64}$')
+      message: Selected AI writers should attach the capsule ID and SHA-256 digest.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: capsule-reference.ops.kubeactuary.dev
+spec:
+  policyName: capsule-reference.ops.kubeactuary.dev
+  validationActions: [Warn, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubeactuary.dev/admission: enabled

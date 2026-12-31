@@ -3,6 +3,7 @@
   "kind": "OperationCapsule",
   "metadata": {
     "createdAt": "2026-07-01T00:00:00Z",
+    "example": true,
     "id": "opcap-example-read-pods"
   },
   "spec": {
@@ -16,15 +17,15 @@
     "proposedCommand": "kubectl get pods -n default",
     "requiredEvidence": [
       {
-        "description": "human-readable intent is present",
+        "description": "human-readable intent reviewed",
         "id": "intent"
       },
       {
-        "description": "command or manifest target was parsed",
+        "description": "command or manifest target reviewed",
         "id": "parsed-target"
       },
       {
-        "description": "kubectl auth can-i proves read permission",
+        "description": "authorization for the proposed read",
         "id": "read-auth"
       }
     ],
@@ -35,7 +36,6 @@
       ]
     },
     "rollback": {
-      "notes": "Attach rollback evidence before execution.",
       "provided": false,
       "required": false
     },
@@ -45,17 +45,10 @@
       "modifiesCluster": false,
       "name": null,
       "namespace": "default",
-      "raw": "kubectl get pods -n default",
       "resource": "pods",
       "scope": "namespace",
-      "tokens": [
-        "kubectl",
-        "get",
-        "pods",
-        "-n",
-        "default"
-      ],
-      "verb": "get"
+      "verb": "get",
+      "watch": false
     }
   },
   "status": {
@@ -64,19 +57,45 @@
         "actor": "human-reviewer",
         "attachedAt": "2026-07-01T00:01:00Z",
         "ok": true,
-        "summary": "Intent is explicit and read-only."
+        "subjectDigest": "sha256:0da9af42dcca672baa06503c976324bc692ee62edd2431ece17168a6fffbcb05",
+        "summary": "Example only. Intent is explicit and read-only."
       },
       "parsed-target": {
         "actor": "kube-actuary",
         "attachedAt": "2026-07-01T00:01:01Z",
         "ok": true,
-        "summary": "Parsed as get pods in namespace default."
+        "subjectDigest": "sha256:0da9af42dcca672baa06503c976324bc692ee62edd2431ece17168a6fffbcb05",
+        "summary": "Example only. Parsed as get pods in namespace default."
       },
       "read-auth": {
         "actor": "platform-operator",
         "attachedAt": "2026-07-01T00:01:02Z",
+        "collector": "kubectl-auth-can-i",
+        "command": [
+          "kubectl",
+          "auth",
+          "can-i",
+          "list",
+          "pods",
+          "-n",
+          "default"
+        ],
+        "commands": [
+          [
+            "kubectl",
+            "auth",
+            "can-i",
+            "list",
+            "pods",
+            "-n",
+            "default"
+          ]
+        ],
+        "exitCode": 0,
         "ok": true,
-        "summary": "kubectl auth can-i get pods -n default returned yes."
+        "reason": "command-ok",
+        "subjectDigest": "sha256:0da9af42dcca672baa06503c976324bc692ee62edd2431ece17168a6fffbcb05",
+        "summary": "Example only. command-ok: 1 authorization check(s) attempted"
       }
     },
     "observations": [],

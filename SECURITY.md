@@ -1,48 +1,34 @@
-# Security Policy
+# Security policy
 
-KubeActuary is an alpha evidence and gate workflow for Kubernetes operations.
-It is not a privileged executor and should not be treated as a complete
-security boundary.
+Security maintenance targets `main` and the current 1.x release line. For
+earlier alpha versions, upgrade and recollect evidence before use.
 
-## Supported Versions
+## Reporting a vulnerability
 
-Until v1.0.0, security fixes target:
+Use GitHub private vulnerability reporting or a private security advisory when
+available for this repository. Include the version, affected interface,
+redacted reproduction steps, expected impact and any mitigation. Keep exploit
+details, customer data, tokens, credentials and kubeconfigs out of public issues.
 
-- `main`
-- the most recent tagged alpha release, when a tag exists
+The goal during active maintenance is to acknowledge reports within seven
+days, triage affected surfaces and coordinate a fix or mitigation before
+public disclosure.
 
-Older alpha tags may receive documentation-only mitigation notes instead of
-backported patches.
+## Operational boundaries
 
-## Reporting a Vulnerability
+- Treat command text, agent output, paths and evidence as untrusted. Do not
+  execute capsule text or grant the proposer approval credentials.
+- Run collectors only on reviewed inputs with a trusted kubectl, kubeconfig
+  and credential plugins. Their contact with an API server can trigger audit,
+  authorization and admission processing.
+- Preserve the reviewed receipt hash outside the proposer's control.
+  Recheck file contents and decision age before an independent handoff.
+- Keep the optional controller namespaced. Grant `patch` on
+  `operationcapsules/status` only when needed. Keep admission opt-in.
+- Restrict access to capsules, logs and build artifacts. Even an intent or
+  command string may contain sensitive information. Do not put secrets in
+  these fields.
 
-Use GitHub private vulnerability reporting or a GitHub security advisory when
-available for this repository. Do not open a public issue with exploit details,
-cluster credentials, kubeconfigs, tokens, or customer data.
-
-Include:
-
-- affected KubeActuary version or commit;
-- whether the issue affects CLI, CRD rendering, MCP wrapper, admission
-  prototype, packaging, or docs;
-- minimal reproduction steps using redacted example manifests or capsules;
-- expected impact and any known mitigation.
-
-Expected handling:
-
-- acknowledge within 7 days when the project is actively maintained;
-- triage severity and affected surfaces;
-- publish a fix, mitigation, or documented non-issue before public details are
-  discussed.
-
-## Security Boundaries
-
-KubeActuary should:
-
-- avoid direct Kubernetes write execution;
-- keep safe collectors auditable and low-overhead;
-- make `execute_approved_capsule` unavailable by default;
-- keep optional admission webhook behavior opt-in and failure-tolerant.
-
-KubeActuary does not replace Kubernetes RBAC, policy engines, GitOps approval,
-image scanning, runtime security, or incident response.
+Keep normal Kubernetes RBAC, external review, policy enforcement and incident
+response in place. Read the [threat model](docs/threat-model.md) and
+[admission runbook](docs/admission-incident-runbook.md).

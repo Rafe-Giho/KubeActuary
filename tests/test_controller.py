@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from controller.cli import read_snapshot
+from kubeactuary.crd import to_resource
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER = ROOT / "bin" / "kube-actuary-controller"
@@ -29,6 +31,10 @@ class ControllerReconcileTests(unittest.TestCase):
         path.write_text(json.dumps(document))
         return tmpdir, path
 
+    def complete_capsule(self):
+        path = ROOT / "examples/apply-configmap.preflight.capsule.json"
+        return to_resource(json.loads(path.read_text()))
+
     def capsule(self, evidence, rollback=None):
         return {
             "apiVersion": "ops.kubeactuary.dev/v1alpha1",
@@ -46,15 +52,7 @@ class ControllerReconcileTests(unittest.TestCase):
         }
 
     def test_reconcile_opens_gate_when_required_evidence_passes(self):
-        tmpdir, path = self.write_capsule(
-            self.capsule(
-                [
-                    {"id": "intent", "ok": True, "summary": "reviewed", "actor": "reviewer", "attachedAt": "now"},
-                    {"id": "server-dry-run", "ok": True, "summary": "ok", "actor": "ci", "attachedAt": "now"},
-                    {"id": "rollback", "ok": True, "summary": "ok", "actor": "ci", "attachedAt": "now"},
-                ]
-            )
-        )
+        tmpdir, path = self.write_capsule(self.complete_capsule())
         with tmpdir:
             result = self.run_controller("reconcile", str(path))
 
@@ -69,15 +67,12 @@ class ControllerReconcileTests(unittest.TestCase):
         self.assertEqual(gate["status"], "True")
 
     def test_reconcile_blocks_failed_required_evidence(self):
-        tmpdir, path = self.write_capsule(
-            self.capsule(
-                [
-                    {"id": "intent", "ok": True, "summary": "reviewed", "actor": "reviewer", "attachedAt": "now"},
-                    {"id": "server-dry-run", "ok": False, "summary": "failed", "actor": "ci", "attachedAt": "now"},
-                ],
-                rollback={"required": True, "provided": False},
-            )
-        )
+        resource = self.complete_capsule()
+        spec = resource["spec"]
+        spec["evidence"] = [r for r in spec["evidence"] if r["id"] != "rollback"]
+        next(r for r in spec["evidence"] if r["id"] == "server-dry-run")["ok"] = False
+        spec["rollback"] = {"required": True, "provided": False}
+        tmpdir, path = self.write_capsule(resource)
         with tmpdir:
             result = self.run_controller("reconcile", str(path), "--format", "patch")
 
@@ -89,7 +84,9 @@ class ControllerReconcileTests(unittest.TestCase):
         self.assertEqual(status["missingEvidence"], ["rollback"])
         self.assertEqual(status["failedEvidence"], ["server-dry-run"])
         blocked = next(condition for condition in status["conditions"] if condition["type"] == "Blocked")
-        rollback = next(condition for condition in status["conditions"] if condition["type"] == "RollbackReady")
+        rollback = next(
+            condition for condition in status["conditions"] if condition["type"] == "RollbackReady"
+        )
         self.assertEqual(blocked["status"], "True")
         self.assertEqual(rollback["status"], "False")
 
@@ -112,6 +109,18 @@ class ControllerReconcileTests(unittest.TestCase):
             result.stdout.strip(),
             "kubectl get operationcapsules.ops.kubeactuary.dev -o json --watch -n platform",
         )
+
+    def test_live_reads_need_explicit_scope_and_writes_need_full_flag(self):
+        for command in ("sync", "loop", "serve --watch --namespace demo --exe"):
+            rejected = self.run_controller(*command.split())
+            self.assertEqual(rejected.returncode, 2)
+        for value in ("null", "[]", '"object"'):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "invalid.json"
+                path.write_text(value)
+                result = self.run_controller("reconcile", str(path))
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_health_payload_is_deterministic(self):
         result = self.run_controller("health", "--started-at", "100", "--now", "145")
@@ -160,8 +169,12 @@ class ControllerReconcileTests(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertEqual(payload["budget"]["idleCpuMillicoresLessThan"], 50)
         self.assertEqual(payload["budget"]["idleMemoryMiLessThan"], 64)
-        self.assertEqual(payload["budget"]["requests"], {"cpu": "10m", "memory": "32Mi"})
-        self.assertEqual(payload["budget"]["limits"], {"cpu": "50m", "memory": "64Mi"})
+        self.assertEqual(
+            payload["budget"]["requests"], {"cpu": "10m", "memory": "32Mi", "ephemeral-storage": "8Mi"}
+        )
+        self.assertEqual(
+            payload["budget"]["limits"], {"cpu": "50m", "memory": "64Mi", "ephemeral-storage": "32Mi"}
+        )
 
     def test_measure_command_targets_controller_pods_only(self):
         result = self.run_controller("measure-command")
@@ -190,7 +203,15 @@ class ControllerReconcileTests(unittest.TestCase):
                 {
                     "items": [
                         self.capsule(
-                            [{"id": "intent", "ok": True, "summary": "reviewed", "actor": "reviewer", "attachedAt": "now"}]
+                            [
+                                {
+                                    "id": "intent",
+                                    "ok": True,
+                                    "summary": "reviewed",
+                                    "actor": "reviewer",
+                                    "attachedAt": "now",
+                                }
+                            ]
                         )
                     ]
                 }
@@ -209,9 +230,33 @@ class ControllerReconcileTests(unittest.TestCase):
         self.assertIn("status", patch["command"])
         self.assertNotIn("apply", patch["command"])
 
+    def test_diagnostic_snapshot_has_byte_and_time_limits(self):
+        child = [sys.executable, "-ISB", "-c"]
+        self.assertEqual(read_snapshot([*child, "print(123)"], limit=4), b"123\n")
+        with self.assertRaisesRegex(RuntimeError, "list too large"):
+            read_snapshot([*child, "print('x' * 1000000)"], limit=128)
+        with self.assertRaisesRegex(RuntimeError, "exit code 3"):
+            read_snapshot([*child, "print('{}'); raise SystemExit(3)"])
+        with self.assertRaises(subprocess.TimeoutExpired):
+            read_snapshot([*child, "import time; print('{', flush=True); time.sleep(10)"], timeout=0.25)
+
     def test_sync_reads_operationcapsules_and_emits_plan_without_writes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            payload = {"items": [self.capsule([{"id": "intent", "ok": True, "summary": "reviewed", "actor": "reviewer", "attachedAt": "now"}])]}
+            payload = {
+                "items": [
+                    self.capsule(
+                        [
+                            {
+                                "id": "intent",
+                                "ok": True,
+                                "summary": "reviewed",
+                                "actor": "reviewer",
+                                "attachedAt": "now",
+                            }
+                        ]
+                    )
+                ]
+            }
             log_path = Path(tmpdir) / "kubectl-calls.json"
             kubectl = Path(tmpdir) / "kubectl"
             kubectl.write_text(
@@ -227,7 +272,10 @@ class ControllerReconcileTests(unittest.TestCase):
                         "log_path.write_text(json.dumps(calls))",
                         f"payload = {json.dumps(payload)!r}",
                         "if sys.argv[1] == 'get':",
-                        "    print(payload)",
+                        "    data = json.loads(payload)",
+                        "    if '-n' in sys.argv:",
+                        "        data['items'][0]['metadata']['namespace'] = sys.argv[sys.argv.index('-n') + 1]",
+                        "    print(json.dumps(data))",
                         "    raise SystemExit(0)",
                         "print('unexpected kubectl call', file=sys.stderr)",
                         "raise SystemExit(9)",
@@ -236,7 +284,7 @@ class ControllerReconcileTests(unittest.TestCase):
             )
             kubectl.chmod(0o755)
 
-            result = self.run_controller("sync", "--kubectl", str(kubectl))
+            result = self.run_controller("sync", "--all-namespaces", "--kubectl", str(kubectl))
             namespaced = self.run_controller("sync", "--kubectl", str(kubectl), "--namespace", "team-a")
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -263,7 +311,9 @@ class ControllerReconcileTests(unittest.TestCase):
     def test_apply_status_defaults_to_server_dry_run(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "operationcapsule.json"
-            path.write_text(json.dumps(self.capsule([{"id": "intent", "ok": True, "summary": "reviewed", "actor": "reviewer", "attachedAt": "now"}])))
+            resource = self.complete_capsule()
+            resource["metadata"]["resourceVersion"] = "101"
+            path.write_text(json.dumps(resource))
             log_path = Path(tmpdir) / "kubectl-calls.json"
             kubectl = Path(tmpdir) / "kubectl"
             kubectl.write_text(
@@ -310,7 +360,21 @@ class ControllerReconcileTests(unittest.TestCase):
 
     def test_loop_repeats_read_and_status_dry_run_without_workload_writes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            payload = {"items": [self.capsule([{"id": "intent", "ok": True, "summary": "reviewed", "actor": "reviewer", "attachedAt": "now"}])]}
+            payload = {
+                "items": [
+                    self.capsule(
+                        [
+                            {
+                                "id": "intent",
+                                "ok": True,
+                                "summary": "reviewed",
+                                "actor": "reviewer",
+                                "attachedAt": "now",
+                            }
+                        ]
+                    )
+                ]
+            }
             log_path = Path(tmpdir) / "kubectl-calls.json"
             kubectl = Path(tmpdir) / "kubectl"
             kubectl.write_text(
@@ -326,7 +390,10 @@ class ControllerReconcileTests(unittest.TestCase):
                         "log_path.write_text(json.dumps(calls))",
                         f"payload = {json.dumps(payload)!r}",
                         "if sys.argv[1] == 'get':",
-                        "    print(payload)",
+                        "    data = json.loads(payload)",
+                        "    if '-n' in sys.argv:",
+                        "        data['items'][0]['metadata']['namespace'] = sys.argv[sys.argv.index('-n') + 1]",
+                        "    print(json.dumps(data))",
                         "    raise SystemExit(0)",
                         "if sys.argv[1] == 'patch':",
                         "    print('status dry-run ok')",
@@ -340,6 +407,7 @@ class ControllerReconcileTests(unittest.TestCase):
 
             result = self.run_controller(
                 "loop",
+                "--all-namespaces",
                 "--kubectl",
                 str(kubectl),
                 "--iterations",
@@ -351,8 +419,12 @@ class ControllerReconcileTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 4)
-        self.assertEqual(calls[0], ["get", "operationcapsules.ops.kubeactuary.dev", "-o", "json", "--all-namespaces"])
-        self.assertEqual(calls[2], ["get", "operationcapsules.ops.kubeactuary.dev", "-o", "json", "--all-namespaces"])
+        self.assertEqual(
+            calls[0], ["get", "operationcapsules.ops.kubeactuary.dev", "-o", "json", "--all-namespaces"]
+        )
+        self.assertEqual(
+            calls[2], ["get", "operationcapsules.ops.kubeactuary.dev", "-o", "json", "--all-namespaces"]
+        )
         for call in (calls[1], calls[3]):
             self.assertEqual(call[0], "patch")
             self.assertIn("--subresource", call)

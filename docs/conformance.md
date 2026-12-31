@@ -1,34 +1,30 @@
-# Conformance Suite
+# Offline conformance
 
-The local conformance suite freezes the upstream Kubernetes N/N-1/N-2 matrix
-used by the KubeActuary alpha contract.
-
-Source:
-
-- https://kubernetes.io/releases/version-skew-policy/
-
-Source snapshot: 2026-07-06.
-
-Supported upstream minors:
-
-| Track | Minor |
-| --- | --- |
-| N | `1.36` |
-| N-1 | `1.35` |
-| N-2 | `1.34` |
-
-Local conformance checks:
-
-- `scripts/verify_crd_compatibility.py`;
-- `scripts/verify_crd_upgrade_fixtures.py`;
-- `scripts/verify_crd_explain_quality.py`;
-- YAML parse coverage for CRD, RBAC, Kustomize, Helm, admission, and examples.
-
-Verification:
+The [compatibility matrix](kubernetes-compatibility.md) tracks N, N−1 and
+N−2. A schema target is a review boundary. It cannot establish installation
+or behavior for a particular distribution.
 
 ```sh
-python3 -B scripts/verify_conformance_suite.py
+python3 -B -m unittest discover -s tests
+helm lint charts/kubeactuary --strict
+kubectl kustomize deploy/kustomize/base
 ```
 
-This verifier is offline and does not start Kubernetes clusters. Live cluster
-matrix work remains separate from this local conformance seed.
+The standard library suite exercises local contracts, all five capsule
+examples, projection, status calculations, simulated API events, deployment
+boundaries and release contents. Helm and kubectl are optional external tools
+for [chart](helm-smoke.md) and [overlay](kustomize.md) rendering.
+
+For a minor refresh, check the [release table](https://kubernetes.io/releases/),
+[skew policy](https://kubernetes.io/releases/version-skew-policy/) and
+provider calendars. Update the source fixture in
+`tests/fixtures/conformance/upstream-supported-minors.json` and
+`UPSTREAM_MINORS` in the package together. Validate each generated resource
+against the corresponding release's OpenAPI definition, then verify
+projections against the CRD schema. For Swagger v2, honor the
+`int-or-string` format for network ports. Check strict decoding, defaulting
+and resource-specific validation with the corresponding Kubernetes
+libraries. Validate CRD updates with the previous schema in the established
+state, then check pruning on representative objects. Check version-gated workload APIs and
+test client warnings independently. Record the exact releases and results
+in the [validation record](completion-audit.md).

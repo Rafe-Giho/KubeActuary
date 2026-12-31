@@ -2,21 +2,41 @@
   "apiVersion": "admission.k8s.io/v1",
   "kind": "AdmissionReview",
   "request": {
-    "uid": "deny-ai-closed-gate",
-    "operation": "PATCH",
-    "userInfo": {
-      "username": "system:serviceaccount:ai-agents:codex",
-      "groups": [
-        "kubeactuary.dev/ai-writers"
-      ]
+    "kind": {
+      "group": "",
+      "kind": "ConfigMap",
+      "version": "v1"
     },
+    "name": "kubeactuary-demo",
+    "namespace": "default",
     "object": {
+      "apiVersion": "v1",
+      "data": {
+        "mode": "preflight",
+        "release": "1.0.0"
+      },
+      "kind": "ConfigMap",
       "metadata": {
         "annotations": {
           "kubeactuary.dev/capsule": "opcap-example-scale-prod",
-          "kubeactuary.dev/capsule-digest": "sha256:f018be18ea0e48b8b846df5a2a8a1ca4ea7b171cbc3ce44b0d2fe0d61d77bb01"
-        }
+          "kubeactuary.dev/capsule-digest": "sha256:56e9665c28e475b77dbdb18bbcc963f580dacc5599791917168d22526e2672de"
+        },
+        "name": "kubeactuary-demo",
+        "namespace": "default"
       }
+    },
+    "operation": "UPDATE",
+    "resource": {
+      "group": "",
+      "resource": "configmaps",
+      "version": "v1"
+    },
+    "uid": "deny-ai-closed-gate",
+    "userInfo": {
+      "groups": [
+        "kubeactuary.dev/ai-writers"
+      ],
+      "username": "system:serviceaccount:ai-agents:codex"
     }
   }
 }

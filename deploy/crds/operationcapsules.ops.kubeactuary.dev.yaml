@@ -76,6 +76,35 @@ spec:
                   required:
                     - verb
                   properties:
+                    scope:
+                      type: string
+                      description: Scope of the proposed operation.
+                      enum: [namespace, cluster, unknown]
+                    modifiesCluster:
+                      type: boolean
+                      description: Whether the proposal can change live state.
+                    allNamespaces:
+                      type: boolean
+                      description: Whether the selection spans namespaces.
+                    allSelected:
+                      type: boolean
+                      description: Whether all resources were selected.
+                    watch:
+                      type: boolean
+                      description: Whether the proposed read includes a watch.
+                    apiVersion:
+                      type: string
+                      description: API version in the proposed manifest.
+                    kind:
+                      type: string
+                      description: Kind in the proposed manifest.
+                    manifestSha256:
+                      type: string
+                      pattern: '^[0-9a-f]{64}$'
+                      description: Digest of the exact proposed manifest bytes.
+                    kubeContext:
+                      type: string
+                      description: Reviewed kubectl context name.
                     command:
                       type: string
                       description: Original proposed kubectl command, when the capsule came from an imperative command.
@@ -169,6 +198,17 @@ spec:
                       rollbackType:
                         type: string
                         description: Rollback evidence type, such as command or manifest.
+                      subjectDigest:
+                        type: string
+                        pattern: '^sha256:[0-9a-f]{64}$'
+                        description: Evidence binding to the reviewed operation.
+                      severity:
+                        type: string
+                        enum: ["none", info, warning, error, critical]
+                        description: Severity of imported policy findings.
+                expiresAt:
+                  type: string
+                  description: UTC instant after which this proposal is closed.
                 postChecks:
                   type: array
                   description: Planned post-change checks to run after an external executor applies the operation.
@@ -201,6 +241,10 @@ spec:
               type: object
               description: Derived gate state, missing evidence, failed evidence, digest, and conditions.
               properties:
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: Resource generation reconciled by the controller.
                 phase:
                   type: string
                   description: High-level lifecycle phase derived from evidence and gate state.
@@ -229,7 +273,7 @@ spec:
                     type: string
                 digest:
                   type: string
-                  description: SHA-256 digest of capsule identity and spec for audit references.
+                  description: Digest of the shared operation fields, excluding evidence and retention.
                   pattern: ^sha256:[a-f0-9]{64}$
                 conditions:
                   type: array

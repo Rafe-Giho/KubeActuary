@@ -116,6 +116,23 @@
             },
             "modifiesCluster": {
               "type": "boolean"
+            },
+            "apiVersion": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "type": "string",
+              "minLength": 1
+            },
+            "watch": {
+              "type": "boolean"
+            },
+            "allNamespaces": {
+              "type": "boolean"
+            },
+            "allSelected": {
+              "type": "boolean"
             }
           },
           "additionalProperties": true
@@ -178,6 +195,18 @@
             },
             "notes": {
               "type": "string"
+            },
+            "command": {
+              "type": "string",
+              "minLength": 1
+            },
+            "manifestPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "manifestSha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             }
           },
           "additionalProperties": true
@@ -187,6 +216,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": true
@@ -235,6 +272,42 @@
               },
               "sourceSha256": {
                 "type": "string"
+              },
+              "collector": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "subjectDigest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "exitCode": {
+                "type": "integer"
+              },
+              "inapplicable": {
+                "type": "boolean"
+              },
+              "diffFound": {
+                "type": "boolean"
+              },
+              "rollbackType": {
+                "enum": [
+                  "command",
+                  "manifest"
+                ]
+              },
+              "severity": {
+                "enum": [
+                  "none",
+                  "info",
+                  "warning",
+                  "error",
+                  "critical"
+                ]
               }
             },
             "additionalProperties": true

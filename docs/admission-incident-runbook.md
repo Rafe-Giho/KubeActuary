@@ -1,28 +1,27 @@
-# Admission Incident Runbook
+# Admission incident response
 
-Use this runbook when an AI-originated Kubernetes write was allowed or denied by
-the optional KubeActuary admission path.
+First identify the path that produced the signal. The native policy emits
+warnings and audit findings. It never denies. An explicit rejection by a
+separately deployed webhook can deny even with `failurePolicy: Ignore`.
+The local simulator cannot affect a cluster.
 
-Required audit annotations:
+1. Record the request UID, authenticated user and groups, context,
+   namespace, operation, GVR, time and deployed policy version. Restrict
+   incident records to responders. Avoid copying object bodies or tokens.
+2. Check the namespace selector and exclusions. Inspect webhook response
+   keys `decision`, `reason` and `gate`, and `capsule` and `capsule-digest`
+   when available. Kubernetes [prefixes audit keys with the webhook name](https://kubernetes.io/docs/reference/config-api/apiserver-admission.v1/#admission-k8s-io-v1-AdmissionResponse).
+3. Retrieve the protected capsule, original manifest and receipt. Check
+   expiration, reviewer identity, operation target, file hashes and any
+   mutations or defaults introduced by the server. Reproduce the decision
+   [locally](admission.md) with redacted copies when appropriate.
+4. For an unexpected allow, pause the external delivery identity, inspect
+   RBAC and audit records and verify actual workload state. Use the reviewed
+   external recovery procedure if the change caused harm.
+5. For service failures, inspect service endpoints, CA trust, certificate
+   validity and latency. Restore the previously reviewed binding or webhook
+   configuration through the normal emergency change process. Preserve
+   evidence, limit exceptions to affected scope and re-test both outcomes.
 
-- `kubeactuary.dev/capsule`
-- `kubeactuary.dev/capsule-digest`
-- `kubeactuary.dev/gate`
-- `kubeactuary.dev/decision`
-- `kubeactuary.dev/reason`
-
-Triage steps:
-
-1. Read the admission audit annotations from the Kubernetes audit event.
-2. Locate the referenced OperationCapsule by `kubeactuary.dev/capsule`.
-3. Run `python3 -B bin/kube-actuary digest <capsule>` and compare it with
-   `kubeactuary.dev/capsule-digest`.
-4. Run `python3 -B bin/kube-actuary gate <capsule>` and compare it with
-   `kubeactuary.dev/gate`.
-5. Run `python3 -B bin/kube-actuary inspect <capsule>` to review target, risk,
-   evidence, and failed or missing requirements.
-6. Preserve the capsule, admission review, and audit event as incident
-   evidence.
-
-Do not retry or apply the proposed Kubernetes write from this runbook. The
-external operator or GitOps path remains responsible for any remediation.
+A digest mismatch, expired review or unexpected object needs another review.
+Never change the annotations alone to force a successful result.

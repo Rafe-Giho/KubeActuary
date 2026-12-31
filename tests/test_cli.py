@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from kubeactuary.model import make_capsule
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "kube-actuary"
@@ -14,6 +15,28 @@ os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
 
 
 class KubeActuaryCliTests(unittest.TestCase):
+    @staticmethod
+    def example(name="read-pods.verified"):
+        return json.loads((ROOT / "examples" / f"{name}.capsule.json").read_text())
+
+    @staticmethod
+    def change(manifest=ROOT / "examples/configmap-demo.yaml"):
+        return make_capsule(
+            "apply demo",
+            "test",
+            manifest=str(manifest),
+            data=manifest.read_bytes(),
+            namespace="default",
+            context="test",
+        )
+
+    def temporary_capsule(self, capsule):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "capsule.json"
+        path.write_text(json.dumps(capsule))
+        return str(path)
+
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, "-B", str(CLI), *args],
@@ -57,21 +80,9 @@ class KubeActuaryCliTests(unittest.TestCase):
         self.assertEqual(capsule["spec"]["risk"]["level"], "low")
 
     def test_verify_fails_when_evidence_is_missing(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tmp:
-            tmp.write(
-                json.dumps(
-                    {
-                        "spec": {
-                            "requiredEvidence": [
-                                {"id": "intent"},
-                                {"id": "write-auth"},
-                            ]
-                        },
-                        "status": {"evidence": {"intent": {"ok": True}}},
-                    }
-                )
-            )
-            path = tmp.name
+        capsule = self.example("apply-configmap.preflight")
+        del capsule["status"]["evidence"]["write-auth"]
+        path = self.temporary_capsule(capsule)
 
         result = self.run_cli("verify", path)
         self.assertEqual(result.returncode, 1)
@@ -81,21 +92,9 @@ class KubeActuaryCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             capsule_path = Path(tmpdir) / "capsule.json"
             attached_path = Path(tmpdir) / "attached.json"
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "requiredEvidence": [
-                                {"id": "intent"},
-                            ],
-                            "risk": {"level": "low"},
-                            "proposedCommand": "kubectl get pods",
-                        },
-                        "status": {"evidence": {}},
-                    }
-                )
-            )
+            capsule = self.example()
+            del capsule["status"]["evidence"]["intent"]
+            capsule_path.write_text(json.dumps(capsule))
 
             attach = self.run_cli(
                 "attach-evidence",
@@ -119,25 +118,98 @@ class KubeActuaryCliTests(unittest.TestCase):
             self.assertIn("gate: open", gated.stdout)
 
     def test_gate_closes_on_failed_evidence(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tmp:
-            tmp.write(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "requiredEvidence": [{"id": "intent"}],
-                            "risk": {"level": "low"},
-                        },
-                        "status": {"evidence": {"intent": {"ok": False}}},
-                    }
-                )
-            )
-            path = tmp.name
+        capsule = self.example()
+        capsule["status"]["evidence"]["intent"]["ok"] = False
+        path = self.temporary_capsule(capsule)
 
         result = self.run_cli("gate", path)
         self.assertEqual(result.returncode, 1)
         self.assertIn("gate: closed", result.stdout)
         self.assertIn("failed evidence intent", result.stdout)
+
+    def test_inspection_distinguishes_recorded_state_from_current_gate(self):
+        capsule = self.example()
+        capsule["spec"]["intent"] = "changed\nintent\x1b[31m"
+        path = self.temporary_capsule(capsule)
+        result = self.run_cli("inspect", path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("recorded state: verified", result.stdout)
+        self.assertIn("gate: closed", result.stdout)
+        self.assertIn("read-auth [failed]", result.stdout)
+        self.assertNotIn("\x1b", result.stdout)
+        self.assertIn(r"changed\nintent\x1b[31m", result.stdout)
+
+    def test_invalid_date_never_crashes_projection(self):
+        c = self.example()
+        c["metadata"]["createdAt"] = "not-a-date"
+        path = self.temporary_capsule(c)
+        for action in ("render-crd", "verify", "gate"):
+            result = self.run_cli(action, path, "--format", "json")
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("Traceback", result.stderr)
+            if action != "render-crd":
+                self.assertEqual(json.loads(result.stdout)["gate"], "closed")
+
+    def test_file_pins_and_full_option_names(self):
+        path = self.temporary_capsule(self.example("apply-configmap.preflight"))
+        result = self.run_cli("gate", path, "--expect-receipt", "", "--format", "json")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unexpected capsule receipt digest", json.loads(result.stdout)["errors"])
+        for option in ("--manifest", "--rollback-manifest"):
+            result = self.run_cli("gate", path, option, "", "--format", "json")
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(json.loads(result.stdout)["ok"])
+        self.assertEqual(self.run_cli("collect", "health-plan", path, "--in-p").returncode, 2)
+
+    def test_ci_handoff_rechecks_both_files_and_the_approved_receipt(self):
+        capsule = self.example("apply-configmap.preflight")
+        path = Path(self.temporary_capsule(capsule))
+        approved = self.run_cli("verify", path, "--format", "json")
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+        pins = json.loads(approved.stdout)
+        change, rollback = path.parent / "change.yaml", path.parent / "rollback.yaml"
+        spec = capsule["spec"]
+        change.write_bytes((ROOT / spec["manifestPath"]).read_bytes())
+        rollback.write_bytes((ROOT / spec["rollback"]["manifestPath"]).read_bytes())
+        args = (
+            "gate",
+            path,
+            "--format",
+            "json",
+            "--expect-digest",
+            pins["digest"],
+            "--expect-receipt",
+            pins["receiptDigest"],
+            "--manifest",
+            change,
+            "--rollback-manifest",
+            rollback,
+        )
+        passed = self.run_cli(*args)
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertEqual(json.loads(passed.stdout), pins)
+        for file in (change, rollback):
+            original = file.read_bytes()
+            file.write_bytes(original + b"\n")
+            changed = self.run_cli(*args)
+            self.assertEqual(changed.returncode, 1, changed.stderr)
+            verdict = json.loads(changed.stdout)
+            self.assertEqual(verdict["gate"], "closed")
+            self.assertIs(verdict["rollbackReady"], file != rollback)
+            self.assertIn(str(file), verdict["errors"][0])
+            file.write_bytes(original)
+        capsule["status"]["evidence"]["intent"]["actor"] = "other-reviewer"
+        path.write_text(json.dumps(capsule))
+        revised = self.run_cli(*args)
+        self.assertEqual(revised.returncode, 1, revised.stderr)
+        self.assertEqual(json.loads(revised.stdout)["errors"], ["unexpected capsule receipt digest"])
+        rollback.write_bytes(change.read_bytes())
+        changed_again = self.run_cli(*args)
+        self.assertEqual(changed_again.returncode, 1, changed_again.stderr)
+        verdict = json.loads(changed_again.stdout)
+        self.assertFalse(verdict["rollbackReady"])
+        self.assertIn("unexpected capsule receipt digest", verdict["errors"])
+        self.assertIn(str(rollback), verdict["errors"][-1])
 
     def test_collect_auth_attaches_read_auth_evidence(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -187,25 +259,7 @@ class KubeActuaryCliTests(unittest.TestCase):
             fake_kubectl.chmod(0o755)
             capsule_path = tmpdir_path / "capsule.json"
             collected_path = tmpdir_path / "collected.json"
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "requiredEvidence": [{"id": "read-auth"}],
-                            "target": {
-                                "verb": "get",
-                                "resource": "pods",
-                                "namespace": "default",
-                                "scope": "namespace",
-                                "modifiesCluster": False,
-                            },
-                            "risk": {"level": "low"},
-                        },
-                        "status": {"evidence": {}},
-                    }
-                )
-            )
+            capsule_path.write_text(json.dumps(self.example()))
 
             result = self.run_cli(
                 "collect",
@@ -240,6 +294,8 @@ class KubeActuaryCliTests(unittest.TestCase):
                 "apply demo manifest",
                 "--manifest",
                 str(manifest),
+                "--context",
+                "test",
                 "--namespace",
                 "default",
                 "--actor",
@@ -279,26 +335,7 @@ class KubeActuaryCliTests(unittest.TestCase):
                     tmpdir_path = Path(tmpdir)
                     capsule_path = tmpdir_path / "capsule.json"
                     collected_path = tmpdir_path / "collected.json"
-                    capsule_path.write_text(
-                        json.dumps(
-                            {
-                                "metadata": {"id": "opcap-test"},
-                                "spec": {
-                                    "manifestPath": None,
-                                    "requiredEvidence": [{"id": evidence_id}],
-                                    "target": {
-                                        "verb": "scale",
-                                        "resource": "deployment",
-                                        "namespace": "default",
-                                        "scope": "namespace",
-                                        "modifiesCluster": True,
-                                    },
-                                    "risk": {"level": "medium"},
-                                },
-                                "status": {"evidence": {}},
-                            }
-                        )
-                    )
+                    capsule_path.write_text(json.dumps(self.example("scale-prod-deployment")))
 
                     result = self.run_cli(
                         "collect",
@@ -327,25 +364,9 @@ class KubeActuaryCliTests(unittest.TestCase):
                     capsule_path = tmpdir_path / "capsule.json"
                     collected_path = tmpdir_path / "collected.json"
                     missing_manifest = tmpdir_path / "missing.yaml"
-                    capsule_path.write_text(
-                        json.dumps(
-                            {
-                                "metadata": {"id": "opcap-test"},
-                                "spec": {
-                                    "manifestPath": str(missing_manifest),
-                                    "requiredEvidence": [{"id": evidence_id}],
-                                    "target": {
-                                        "verb": "manifest",
-                                        "namespace": "default",
-                                        "scope": "namespace",
-                                        "modifiesCluster": True,
-                                    },
-                                    "risk": {"level": "medium"},
-                                },
-                                "status": {"evidence": {}},
-                            }
-                        )
-                    )
+                    capsule = self.change()
+                    capsule["spec"]["manifestPath"] = str(missing_manifest)
+                    capsule_path.write_text(json.dumps(capsule))
 
                     result = self.run_cli(
                         "collect",
@@ -362,7 +383,9 @@ class KubeActuaryCliTests(unittest.TestCase):
                     evidence = capsule["status"]["evidence"][evidence_id]
                     self.assertFalse(evidence["ok"])
                     self.assertEqual(evidence["reason"], "manifest-not-found")
-                    self.assertTrue(evidence["summary"].startswith("missing-source: manifest file not found:"))
+                    self.assertTrue(
+                        evidence["summary"].startswith("missing-source: manifest file not found:")
+                    )
 
     def test_collect_dry_run_normalizes_command_failure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -374,25 +397,7 @@ class KubeActuaryCliTests(unittest.TestCase):
             manifest.write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n")
             capsule_path = tmpdir_path / "capsule.json"
             collected_path = tmpdir_path / "collected.json"
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "manifestPath": str(manifest),
-                            "requiredEvidence": [{"id": "server-dry-run"}],
-                            "target": {
-                                "verb": "manifest",
-                                "namespace": "default",
-                                "scope": "namespace",
-                                "modifiesCluster": True,
-                            },
-                            "risk": {"level": "medium"},
-                        },
-                        "status": {"evidence": {}},
-                    }
-                )
-            )
+            capsule_path.write_text(json.dumps(self.change(manifest)))
 
             result = self.run_cli(
                 "collect",
@@ -428,25 +433,7 @@ class KubeActuaryCliTests(unittest.TestCase):
                     manifest.write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n")
                     capsule_path = tmpdir_path / "capsule.json"
                     collected_path = tmpdir_path / "collected.json"
-                    capsule_path.write_text(
-                        json.dumps(
-                            {
-                                "metadata": {"id": "opcap-test"},
-                                "spec": {
-                                    "manifestPath": str(manifest),
-                                    "requiredEvidence": [{"id": "diff"}],
-                                    "target": {
-                                        "verb": "manifest",
-                                        "namespace": "default",
-                                        "scope": "namespace",
-                                        "modifiesCluster": True,
-                                    },
-                                    "risk": {"level": "medium"},
-                                },
-                                "status": {"evidence": {}},
-                            }
-                        )
-                    )
+                    capsule_path.write_text(json.dumps(self.change(manifest)))
 
                     result = self.run_cli(
                         "collect",
@@ -475,27 +462,17 @@ class KubeActuaryCliTests(unittest.TestCase):
             command_path = tmpdir_path / "with-command.json"
             manifest_path = tmpdir_path / "with-manifest.json"
             rollback_manifest = tmpdir_path / "rollback.yaml"
-            rollback_manifest.write_text("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n")
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "requiredEvidence": [{"id": "rollback"}],
-                            "rollback": {"required": True, "provided": False},
-                            "risk": {"level": "medium"},
-                        },
-                        "status": {"evidence": {}},
-                    }
-                )
+            rollback_manifest.write_text(
+                "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: checkout-api\n"
             )
+            capsule_path.write_text(json.dumps(self.example("scale-prod-deployment")))
 
             command = self.run_cli(
                 "collect",
                 "rollback",
                 str(capsule_path),
                 "--command",
-                "kubectl rollout undo deployment demo -n default",
+                "kubectl rollout undo deployment checkout-api -n prod",
                 "--out",
                 str(command_path),
             )
@@ -520,7 +497,9 @@ class KubeActuaryCliTests(unittest.TestCase):
             evidence = manifest_capsule["status"]["evidence"]["rollback"]
             self.assertEqual(evidence["rollbackType"], "manifest")
             self.assertEqual(evidence["reason"], "rollback-manifest")
-            self.assertEqual(evidence["sourceSha256"], hashlib.sha256(rollback_manifest.read_bytes()).hexdigest())
+            self.assertEqual(
+                evidence["sourceSha256"], hashlib.sha256(rollback_manifest.read_bytes()).hexdigest()
+            )
             self.assertEqual(
                 manifest_capsule["spec"]["rollback"]["manifestSha256"],
                 hashlib.sha256(rollback_manifest.read_bytes()).hexdigest(),
@@ -532,19 +511,7 @@ class KubeActuaryCliTests(unittest.TestCase):
             capsule_path = tmpdir_path / "capsule.json"
             collected_path = tmpdir_path / "collected.json"
             missing_manifest = tmpdir_path / "rollback.yaml"
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "requiredEvidence": [{"id": "rollback"}],
-                            "rollback": {"required": True, "provided": False},
-                            "risk": {"level": "medium"},
-                        },
-                        "status": {"evidence": {}},
-                    }
-                )
-            )
+            capsule_path.write_text(json.dumps(self.example("scale-prod-deployment")))
 
             result = self.run_cli(
                 "collect",
@@ -561,26 +528,16 @@ class KubeActuaryCliTests(unittest.TestCase):
             evidence = capsule["status"]["evidence"]["rollback"]
             self.assertFalse(evidence["ok"])
             self.assertEqual(evidence["reason"], "manifest-not-found")
-            self.assertTrue(evidence["summary"].startswith("missing-source: rollback manifest file not found:"))
+            self.assertTrue(
+                evidence["summary"].startswith("missing-source: rollback manifest file not found:")
+            )
 
     def test_collect_health_plan_attaches_post_checks(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir_path = Path(tmpdir)
             capsule_path = tmpdir_path / "capsule.json"
             collected_path = tmpdir_path / "collected.json"
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "metadata": {"id": "opcap-test"},
-                        "spec": {
-                            "requiredEvidence": [{"id": "post-checks"}],
-                            "postChecks": ["rollout status succeeds", "no new warning events"],
-                            "risk": {"level": "medium"},
-                        },
-                        "status": {"evidence": {}},
-                    }
-                )
-            )
+            capsule_path.write_text(json.dumps(self.change()))
 
             result = self.run_cli("collect", "health-plan", str(capsule_path), "--out", str(collected_path))
 
@@ -589,27 +546,14 @@ class KubeActuaryCliTests(unittest.TestCase):
             evidence = capsule["status"]["evidence"]["post-checks"]
             self.assertTrue(evidence["ok"])
             self.assertEqual(evidence["reason"], "health-plan")
-            self.assertEqual(evidence["checks"], ["rollout status succeeds", "no new warning events"])
+            self.assertEqual(evidence["checks"], capsule["spec"]["postChecks"])
 
     def test_digest_ignores_status_evidence(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir_path = Path(tmpdir)
             capsule_path = tmpdir_path / "capsule.json"
             attached_path = tmpdir_path / "attached.json"
-            capsule_path.write_text(
-                json.dumps(
-                    {
-                        "apiVersion": "kubeactuary.dev/v0alpha1",
-                        "kind": "OperationCapsule",
-                        "metadata": {"id": "opcap-test", "createdAt": "2026-07-01T00:00:00Z"},
-                        "spec": {
-                            "requiredEvidence": [{"id": "intent"}],
-                            "risk": {"level": "low"},
-                        },
-                        "status": {"state": "drafted", "evidence": {}},
-                    }
-                )
-            )
+            capsule_path.write_text(json.dumps(self.example()))
 
             before = self.run_cli("digest", str(capsule_path))
             self.assertEqual(before.returncode, 0, before.stderr)
@@ -674,10 +618,7 @@ class KubeActuaryCliTests(unittest.TestCase):
     def test_doctor_reads_fake_kubectl_client_version(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fake_kubectl = Path(tmpdir) / "kubectl"
-            fake_kubectl.write_text(
-                "#!/bin/sh\n"
-                "printf '{\"clientVersion\":{\"gitVersion\":\"v1.30.1\"}}\\n'\n"
-            )
+            fake_kubectl.write_text('#!/bin/sh\nprintf \'{"clientVersion":{"gitVersion":"v1.30.1"}}\\n\'\n')
             fake_kubectl.chmod(0o755)
 
             result = self.run_cli("doctor", "--kubectl", str(fake_kubectl), "--server-version", "v1.30.2")
@@ -685,15 +626,14 @@ class KubeActuaryCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("doctor: ok", result.stdout)
         self.assertIn("check: kubectl-client-version: kubectl client version: v1.30.1", result.stdout)
-        self.assertIn("check: kubectl-skew: client v1.30.1 is within one minor of server v1.30.2", result.stdout)
+        self.assertIn(
+            "check: kubectl-skew: client v1.30.1 is within one minor of server v1.30.2", result.stdout
+        )
 
     def test_doctor_json_reports_kubectl_skew_warning(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fake_kubectl = Path(tmpdir) / "kubectl"
-            fake_kubectl.write_text(
-                "#!/bin/sh\n"
-                "printf '{\"clientVersion\":{\"gitVersion\":\"v1.27.0\"}}\\n'\n"
-            )
+            fake_kubectl.write_text('#!/bin/sh\nprintf \'{"clientVersion":{"gitVersion":"v1.27.0"}}\\n\'\n')
             fake_kubectl.chmod(0o755)
 
             result = self.run_cli(
@@ -719,7 +659,7 @@ class KubeActuaryCliTests(unittest.TestCase):
             fake_kubectl = tmpdir_path / "kubectl"
             fake_kubectl.write_text(
                 "#!/bin/sh\n"
-                "case \"$1\" in\n"
+                'case "$1" in\n'
                 "  auth) printf 'yes\\n'; exit 0 ;;\n"
                 "  apply) printf 'server dry-run ok\\n'; exit 0 ;;\n"
                 "  diff) printf 'diff output\\n'; exit 1 ;;\n"
@@ -738,6 +678,8 @@ class KubeActuaryCliTests(unittest.TestCase):
                 "apply demo config",
                 "--manifest",
                 str(manifest),
+                "--context",
+                "test",
                 "--namespace",
                 "default",
                 "--actor",
@@ -837,7 +779,7 @@ class KubeActuaryCliTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SAFE CLUSTER CALLS", result.stdout)
-        self.assertIn("kubectl apply --dry-run=server -f <manifest>", result.stdout)
+        self.assertIn("kubectl apply --dry-run=server -f -", result.stdout)
         self.assertIn("NEVER EXECUTED BY KUBEACTUARY", result.stdout)
         self.assertIn("spec.proposedCommand", result.stdout)
 
@@ -847,7 +789,7 @@ class KubeActuaryCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
         self.assertEqual(payload["name"], "kube-actuary")
-        self.assertEqual(payload["version"], "0.9.5")
+        self.assertEqual(payload["version"], "1.0.0")
         self.assertEqual(payload["selectedTopic"], "agents")
         self.assertIn("commands", payload)
         self.assertIn("agentContract", payload)
@@ -857,11 +799,15 @@ class KubeActuaryCliTests(unittest.TestCase):
         doctor = next(command for command in payload["commands"] if command["name"] == "doctor")
         self.assertEqual(doctor["clusterAccess"], "kubectl version --client=true -o json")
         dry_run = next(command for command in payload["commands"] if command["name"] == "collect dry-run")
-        self.assertEqual(dry_run["clusterAccess"], "kubectl apply --dry-run=server -f <manifest>")
+        self.assertEqual(dry_run["clusterAccess"], "kubectl apply --dry-run=server -f -")
         self.assertIn("the capsule spec.proposedCommand", payload["agentContract"]["neverExecutes"])
         self.assertEqual(payload["agentContract"]["exitCodes"]["gate"]["0"], "gate is open")
-        self.assertEqual(payload["agentContract"]["exitCodes"]["validate"]["1"], "capsule structure is invalid")
-        self.assertEqual(payload["agentContract"]["exitCodes"]["doctor"]["1"], "a required local check failed")
+        self.assertEqual(
+            payload["agentContract"]["exitCodes"]["validate"]["1"], "capsule structure is invalid"
+        )
+        self.assertEqual(
+            payload["agentContract"]["exitCodes"]["doctor"]["1"], "a required local check failed"
+        )
 
     def test_help_agents_json_has_versioned_compatibility_contract(self):
         result = self.run_cli("help", "agents", "--format", "json")
@@ -893,10 +839,10 @@ class KubeActuaryCliTests(unittest.TestCase):
         self.assertIn("schema version: kube-actuary.help.v1", result.stdout)
         self.assertIn("compatibility.requiredCommandFields", result.stdout)
 
-    def test_version_reports_v095(self):
+    def test_version_reports_v100(self):
         result = self.run_cli("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("kube-actuary 0.9.5", result.stdout)
+        self.assertIn("kube-actuary 1.0.0", result.stdout)
 
     def test_render_crd_outputs_operationcapsule_yaml(self):
         result = self.run_cli(
@@ -915,10 +861,10 @@ class KubeActuaryCliTests(unittest.TestCase):
         self.assertIn('kind: "OperationCapsule"', result.stdout)
         self.assertIn('name: "read-pods"', result.stdout)
         self.assertIn('namespace: "default"', result.stdout)
-        self.assertIn('proposedAction:', result.stdout)
-        self.assertIn('requiredEvidence:', result.stdout)
-        self.assertIn('ttlSecondsAfterFinished: 3600', result.stdout)
-        self.assertIn('status:', result.stdout)
+        self.assertIn("proposedAction:", result.stdout)
+        self.assertIn("requiredEvidence:", result.stdout)
+        self.assertIn("ttlSecondsAfterFinished: 3600", result.stdout)
+        self.assertIn("status:", result.stdout)
         self.assertIn('phase: "GateOpen"', result.stdout)
         self.assertIn('gate: "Open"', result.stdout)
         self.assertIn('type: "EvidenceComplete"', result.stdout)

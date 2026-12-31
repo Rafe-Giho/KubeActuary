@@ -1,67 +1,27 @@
-# Lightweight Cluster Smoke
+# Lightweight Kubernetes checks
 
-This runbook defines the repeatable v0.4.4 smoke path for kind, minikube,
-MicroK8s, and k3s. It is intentionally conservative: the default command prints
-the plan and does not contact a cluster.
+The offline review covers common API and packaging contracts. kind,
+minikube, MicroK8s and k3s still differ in runtime, API configuration,
+networking and image distribution. Use the [compatibility matrix](kubernetes-compatibility.md)
+to select a server minor and matching client.
 
-## Providers
-
-- kind
-- minikube
-- MicroK8s
-- k3s
-
-## Plan Mode
+Generate a [local plan](kubernetes-compatibility.md#checking-a-context) before
+contacting any distribution. Replace `kind` and the context as needed.
 
 ```sh
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider kind
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider minikube
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider microk8s
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider k3s
+bin/kube-actuary compatibility --provider kind --context kind-review --namespace kubeactuary-system
 ```
 
-Plan mode prints the exact `kubectl` commands that would be run.
+| Distribution | Verify on an isolated installation |
+| --- | --- |
+| kind | Confirm the selected node image digest, image loading on each node and the chosen context |
+| minikube | Confirm profile, driver, container runtime and metrics availability |
+| MicroK8s | Confirm channel, revision, local access control and any enabled add-ons |
+| k3s | Record server build suffix, configured components and containerd image availability |
 
-To save the plan as structured evidence:
-
-```sh
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider kind --output /tmp/kubeactuary-kind-plan.json
-```
-
-## Run Mode
-
-After starting the target cluster and selecting its kubeconfig context:
-
-```sh
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider kind --run
-python3 -B scripts/run_lightweight_cluster_smoke.py --provider kind --run --output /tmp/kubeactuary-kind-smoke.json
-```
-
-The run uses server-side dry-run for manifests:
-
-```sh
-kubectl apply --dry-run=server -f deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml
-kubectl apply --dry-run=server -f deploy/controller/namespace-scoped-rbac.yaml
-kubectl apply --dry-run=server -f deploy/controller/cluster-scoped-rbac.yaml
-```
-
-It also checks `kubectl auth can-i` boundaries and captures `kubectl top pod`
-output for the controller resource-budget measurement. It does not apply
-workloads, delete resources, run LLMs, or execute proposed Kubernetes writes.
-
-The optional `--output` file uses `kube-actuary.lightweight-smoke.v1` and records
-provider, namespace, mode, `clusterWrites: server-side-dry-run-only`, each
-command, exit code, and raw stdout/stderr. Keep this file as provider run
-evidence when moving a matrix entry from `VERIFY` to `DONE`.
-
-Use `--kubectl` for wrappers such as `microk8s kubectl` exposed as a local
-script.
-
-## Offline Verification
-
-```sh
-python3 -B scripts/verify_lightweight_cluster_smoke.py
-```
-
-This verifies the smoke plan for all four providers. It does not replace live
-matrix evidence.
+Start with [renders](kustomize.md), the namespace overlay and a synthetic
+capsule. Verify scope, discovery and failures before status writes.
+Ensure the reviewed image exists on the intended nodes with the configured
+pull policy. Follow the [live checklist](live-validation.md) to measure
+behavior and remove temporary test resources. No distribution-specific
+support is inferred from the offline tests.

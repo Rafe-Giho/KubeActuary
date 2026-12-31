@@ -1,0 +1,12 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubeactuary-controller
+  namespace: kubeactuary-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kubeactuary
+      app.kubernetes.io/component: controller
+  policyTypes: [Ingress]
+  ingress: []

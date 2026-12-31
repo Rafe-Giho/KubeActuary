@@ -2,11 +2,12 @@ apiVersion: v2
 name: kubeactuary
 description: Evidence-carrying operations CLI and CRD for AI-assisted Kubernetes.
 type: application
-version: 0.9.5
-appVersion: "0.9.5"
-home: https://github.com/choo-o/kubeactuary
+version: 1.0.0
+appVersion: "1.0.0"
+home: https://github.com/Rafe-Giho/KubeActuary
+icon: https://raw.githubusercontent.com/Rafe-Giho/KubeActuary/main/assets/brand/kubeactuary-symbol.png
 sources:
-  - https://github.com/choo-o/kubeactuary
+  - https://github.com/Rafe-Giho/KubeActuary
 keywords:
   - kubernetes
   - ai

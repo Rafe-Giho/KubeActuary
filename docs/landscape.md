@@ -1,112 +1,40 @@
-# Kubernetes CLI and AI Operations Landscape
+# Kubernetes and AI operations landscape
 
-Snapshot date: 2026-07-01.
+Reviewed 2026-12-29 UTC. The sources below describe upstream capabilities.
+The design choices are KubeActuary's interpretation, with no certification or
+endorsement implied.
 
-This is not a claim that every Kubernetes-related repository on the internet was
-manually read. The research baseline uses authoritative ecosystem indexes and
-representative open-source tools:
+## Where a review record helps
 
-- Kubernetes official kubectl plugin model:
-  https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/
-- Krew official plugin index:
-  https://github.com/kubernetes-sigs/krew-index
-- CNCF Landscape:
-  https://github.com/cncf/landscape
-- Major AI/Kubernetes repos and adjacent operational tools listed below.
+| Area | Upstream signal | Decision for this project |
+| --- | --- | --- |
+| AI-assisted operations | [kubectl-ai](https://github.com/gke-labs/kubectl-ai) connects several model providers and MCP. [K8sGPT](https://github.com/k8sgpt-ai/k8sgpt) combines analyzers with explanations. | Accept deterministic command proposals or single-object manifests from any source. Keep inference and cluster diagnosis external. |
+| Agent infrastructure | [kagent](https://github.com/kagent-dev/kagent) runs agents on Kubernetes. [Agent Sandbox](https://github.com/kubernetes-sigs/agent-sandbox) manages isolated workloads. [CNCF's November update](https://www.cncf.io/announcements/2026/11/10/cncf-hits-major-milestones-with-global-community-growth-record-industry-investment-and-a-new-generation-of-projects-to-build-ai-systems-in-production/) discusses agent isolation and infrastructure for training and inference. | Integrate at the review boundary. Runtime isolation, credentials, identity and policy enforcement stay with the host. |
+| Tool and agent protocols | [Kubernetes MCP Server](https://github.com/containers/kubernetes-mcp-server) provides native API access. [MCP discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) and [tool safety](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) define how clients learn about and invoke tools. [A2A](https://a2a-protocol.org/latest/specification/) provides agent tasks and artifacts. | Offer five local, bounded MCP tools and portable JSON. A task system can carry the JSON as data. No remote agent service, sampling or execution. |
+| AI workloads | [Kubernetes 1.38](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/) advances device allocation and workload-aware scheduling. [CNCF's Kubernetes AI platform initiative](https://www.cncf.io/announcements/2026/03/24/cncf-nearly-doubles-certified-kubernetes-ai-platforms/) emphasizes portability. | Treat changes to device allocation and grouped scheduling as high risk. Check type availability on the target. A portable capsule cannot certify accelerator capacity or training success. |
+| Efficient controllers | [API concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/) cover streaming initial events, opaque resource versions, bookmarks and resuming watches. | Stream one resource type with bounded messages. Fall back to paginated lists. Skip identical status and back off on failure. |
+| Admission | [Kubernetes admission guidance](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/) recommends CEL for simple checks and tight matching for webhooks. | Supply an opt-in Warn/Audit reference policy. Keep exact-object simulation local and off the API server's critical path. |
+| Governance and delivery | [OpenGitOps](https://opengitops.dev/) emphasizes versioned desired state. [Kyverno](https://kyverno.io/) and [OPA](https://www.openpolicyagent.org/docs) provide independent policy evaluation. | Bind a captured policy result to the operation. Pin the full review receipt outside the change author's control. Leave synchronization to the delivery system. |
+| Audit and supply chain | [OpenTelemetry GenAI conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-agent-spans/) evolve separately from infrastructure APIs. [CycloneDX](https://cyclonedx.org/docs/1.6/json/) and [SLSA](https://slsa.dev/spec/v1.2/build-provenance) specify inventories and provenance. | Correlate by capsule ID and digest. Keep raw prompts, credential data and diffs out of metrics. Publish a file inventory and explicitly unsigned local provenance. |
 
-## Measured Ecosystem
+## Limits of the evaluation
 
-Local snapshot checks:
+### Shared inference routing
 
-- Krew official index: 382 kubectl plugins.
-- CNCF Landscape `landscape.yml`: 2,415 entries.
+A [December 28 CNCF member article](https://www.cncf.io/blog/2026/12/28/policy-as-code-for-multi-tenant-ai-inference-with-kyverno-and-the-gateway-api/)
+describes a tenant who can change a route while the set of authorized model
+backends depends on a separate policy. A successful RBAC check alone cannot
+answer that policy question. This example motivated high-risk treatment
+of the [standard Gateway API types](https://github.com/kubernetes-sigs/gateway-api/tree/main/config/crd/standard)
+and [InferencePool](https://github.com/kubernetes-sigs/gateway-api-inference-extension/blob/main/config/crd/bases/inference.networking.k8s.io_inferencepools.yaml).
+Require an external policy report when backend membership, GPU limits or
+tenant ownership have to be evaluated. Local identity extraction cannot
+simulate traffic or inspect other namespaces.
 
-Krew category scan from plugin names and short descriptions:
+### Trust boundaries
 
-| Area | Count | What already exists |
-| --- | ---: | --- |
-| Cost, capacity, resources | 109 | `top`, GPU, VPA, node, quota, usage, requests/limits helpers |
-| Context, config, UX | 76 | kubeconfig cleanup, namespace switching, tree/graph/color UX |
-| Multi-cluster and edge | 72 | context fanout, federation, snapshots, cluster-specific helpers |
-| Debug, logs, trace | 63 | logs, exec, eBPF, tcpdump, support bundles, failed-pod triage |
-| RBAC, security, policy | 44 | RBAC maps, access matrices, image scans, PSP/policy helpers |
-| AI and natural-language query | 41 | `kubectl ai`, natural-language/query-like interfaces, copilots |
-| Network and service mesh | 29 | port-forward, reachability, ingress, Cilium, mesh helpers |
-| GitOps and delivery | 20 | Argo helpers, diff/apply tools, Helm/Kustomize support |
-| Storage and data | 19 | PVC/PV, Ceph/Rook, mounts, backups, snapshots |
-
-The counts are heuristic because many plugins span several categories.
-
-## Representative Existing Tools
-
-### Natural-language and agent interfaces
-
-- `kubectl-ai`: AI-powered Kubernetes assistant that translates user intent into
-  Kubernetes operations. It supports multiple LLM providers, local models,
-  interactive use, and MCP client/server modes.
-  https://github.com/GoogleCloudPlatform/kubectl-ai
-- `k8sgpt`: cluster analyzer with explainable findings, built-in analyzers, AI
-  backends, and MCP support.
-  https://github.com/k8sgpt-ai/k8sgpt
-- `kagent`: CNCF sandbox project for Kubernetes-native AI agents. Agents, tools,
-  and model configs are represented as Kubernetes custom resources.
-  https://github.com/kagent-dev/kagent
-- `kubectl-mcp-server`: MCP server exposing many Kubernetes management tools to
-  AI clients.
-  https://github.com/rohitg00/kubectl-mcp-server
-- `mcp-server-kubernetes`: Node-based MCP server for Kubernetes management.
-  https://github.com/Flux159/mcp-server-kubernetes
-- `MKP`: Go MCP server for listing and applying Kubernetes resources.
-  https://github.com/StacklokLabs/mkp
-
-### Static analysis, policy, and readiness
-
-- `kube-score`: static analysis for Kubernetes objects with reliability and
-  security recommendations.
-  https://github.com/zegl/kube-score
-- `kube-linter`: static analysis for YAML, Helm, and Kustomize with production
-  readiness and security best practices.
-  https://github.com/stackrox/kube-linter
-- `Polaris`: validates best practices in live Kubernetes clusters.
-  https://github.com/FairwindsOps/polaris
-- `Pluto`: finds deprecated Kubernetes API versions in repositories and Helm
-  releases.
-  https://github.com/FairwindsOps/pluto
-- `Kyverno`: Kubernetes-native policy engine.
-  https://kyverno.io/
-- `Open Policy Agent`: general policy engine widely used in cloud-native
-  systems.
-  https://www.openpolicyagent.org/
-
-### Delivery and operations
-
-- Argo CD, Flux, Helm, Kustomize, Skaffold, Tilt, and Garden cover GitOps,
-  packaging, manifest generation, and local development loops.
-- Prometheus, Grafana, Jaeger, OpenTelemetry, Cilium Hubble, Pixie, and related
-  projects cover metrics, traces, logs, network visibility, and runtime insight.
-- Trivy, Kubescape, Falco, kube-bench, and similar tools cover vulnerability,
-  posture, benchmark, and runtime security.
-
-## Observed Gap
-
-The ecosystem has many tools that:
-
-- let humans or AI query clusters,
-- translate natural language to actions,
-- analyze manifests,
-- expose Kubernetes as MCP tools,
-- enforce policy,
-- reconcile desired state.
-
-The underdeveloped gap is an AI operation contract:
-
-- one artifact per proposed cluster action,
-- evidence required before execution,
-- blast-radius estimate,
-- rollback requirement,
-- post-change proof,
-- audit trail independent of the LLM,
-- usable by humans, MCP clients, GitOps, and CI.
-
-KubeActuary is aimed at that gap.
-
+A local check can catch malformed evidence, drift from an independently pinned
+snapshot and conflicts between proposed operations and recorded scope. A writer
+who controls a capsule and its supposed trusted hash can replace both. Review
+identities, policy outputs, external effects and the current cluster state
+remain separate trust decisions. See the [threat model](threat-model.md).

@@ -1,208 +1,186 @@
-"""Pure OperationCapsule reconcile model.
-
-This module intentionally has no Kubernetes client dependency. It computes the
-status a low-overhead controller would patch after watching only
-OperationCapsule resources.
-"""
+"""Pure reconciliation and status-only kubectl plans for OperationCapsules."""
 
 from __future__ import annotations
 
-import hashlib
 import json
-from typing import Any
 
+from kubeactuary.crd import API, KIND, from_resource
+from kubeactuary.io import digest
+from kubeactuary.model import closed, decide
+from kubeactuary.targets import valid_name
 
-CONDITION_TYPES = ("EvidenceComplete", "GateOpen", "Blocked", "RollbackReady", "Expired")
 WATCH_RESOURCE = "operationcapsules.ops.kubeactuary.dev"
 
 
-def canonical_digest(document: dict[str, Any]) -> str:
-    payload = {
-        "apiVersion": document.get("apiVersion"),
-        "kind": document.get("kind"),
-        "metadata": {"name": document.get("metadata", {}).get("name")},
-        "spec": document.get("spec", {}),
-    }
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return f"sha256:{hashlib.sha256(encoded.encode('utf-8')).hexdigest()}"
+def condition(kind: str, value: bool, reason: str, message: str) -> dict:
+    return {"type": kind, "status": "True" if value else "False", "reason": reason, "message": message}
 
 
-def evidence_records(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    records: dict[str, dict[str, Any]] = {}
-    for record in document.get("spec", {}).get("evidence", []):
-        if isinstance(record, dict) and isinstance(record.get("id"), str):
-            records[record["id"]] = record
-    return records
-
-
-def evidence_gaps(document: dict[str, Any]) -> tuple[list[str], list[str]]:
-    required = [
-        evidence_id
-        for evidence_id in document.get("spec", {}).get("requiredEvidence", [])
-        if isinstance(evidence_id, str)
-    ]
-    attached = evidence_records(document)
-    missing = [evidence_id for evidence_id in required if evidence_id not in attached]
-    failed = [evidence_id for evidence_id in required if attached.get(evidence_id, {}).get("ok") is False]
-    return missing, failed
-
-
-def rollback_ready(document: dict[str, Any]) -> bool:
-    rollback = document.get("spec", {}).get("rollback", {})
-    if not rollback.get("required"):
-        return True
-    return bool(
-        rollback.get("provided")
-        or rollback.get("command")
-        or rollback.get("manifestRef")
-        or rollback.get("manifestSha256")
-    )
-
-
-def condition(condition_type: str, status: bool, reason: str, message: str) -> dict[str, str]:
-    return {
-        "type": condition_type,
-        "status": "True" if status else "False",
-        "reason": reason,
-        "message": message,
-    }
-
-
-def reconcile_status(document: dict[str, Any]) -> dict[str, Any]:
-    missing, failed = evidence_gaps(document)
-    records = evidence_records(document)
-    evidence_complete = not missing and not failed
-    blocked = bool(failed)
-    rollback_is_ready = rollback_ready(document)
-    expired = False
-    gate_open = evidence_complete and rollback_is_ready and not blocked and not expired
-
-    if expired:
+def reconcile_status(document: dict) -> dict:
+    if not isinstance(document, dict):
+        raise ValueError("expected an OperationCapsule object")
+    previous = document.get("status")
+    executed = isinstance(previous, dict) and previous.get("phase") == "Executed"
+    try:
+        object_identity(document)
+        capsule = from_resource(document)
+        result = decide(capsule)
+        metadata = document["metadata"]
+        expected = metadata.get("annotations", {}).get("kubeactuary.dev/operation-digest")
+        if expected is not None and expected != result.get("operationDigest"):
+            result["errors"].append("operation digest mismatch")
+        if metadata.get("deletionTimestamp"):
+            result["errors"].append("resource is being deleted")
+        if executed:
+            result["errors"].append("capsule already executed")
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        result = closed([f"invalid OperationCapsule: {exc}"])
+    missing, failed, errors = result["missingEvidence"], result["failedEvidence"], result["errors"]
+    complete = not (missing or failed or errors)
+    blocked = bool(failed or errors)
+    rollback, expired = result["rollbackReady"], result["expired"]
+    opened = result["ok"] and not blocked
+    if executed:
+        phase = "Executed"
+    elif expired:
         phase = "Expired"
-    elif gate_open:
+    elif opened:
         phase = "GateOpen"
     elif blocked:
         phase = "Blocked"
-    elif records:
+    elif document["spec"].get("evidence"):
         phase = "EvidenceAttached"
     else:
         phase = "Drafted"
-
-    return {
+    status = {
         "phase": phase,
-        "gate": "Open" if gate_open else "Closed",
+        "gate": "Open" if opened else "Closed",
         "missingEvidence": missing,
         "failedEvidence": failed,
-        "digest": canonical_digest(document),
+        "digest": result.get("operationDigest") or digest(document.get("spec")),
         "conditions": [
             condition(
                 "EvidenceComplete",
-                evidence_complete,
-                "AllEvidencePresent" if evidence_complete else "EvidenceMissingOrFailed",
-                "all required evidence is present and successful"
-                if evidence_complete
-                else "required evidence is missing or failed",
+                complete,
+                "AllEvidencePresent" if complete else "EvidenceMissingOrFailed",
+                "all required evidence passed"
+                if complete
+                else "required evidence is missing, stale or invalid",
             ),
             condition(
                 "GateOpen",
-                gate_open,
-                "GateOpen" if gate_open else "GateClosed",
-                "capsule is an execution candidate" if gate_open else "capsule is not an execution candidate",
+                opened,
+                "GateOpen" if opened else "GateClosed",
+                "eligible for external review" if opened else "operation is blocked",
             ),
             condition(
                 "Blocked",
                 blocked,
-                "FailedEvidencePresent" if blocked else "NoFailedEvidence",
-                "one or more required evidence records failed" if blocked else "no failed required evidence",
+                "InvalidContract" if errors else "FailedEvidencePresent" if failed else "NoFailures",
+                errors[0][:256] if errors else "failed evidence" if failed else "no failed required evidence",
             ),
             condition(
                 "RollbackReady",
-                rollback_is_ready,
-                "RollbackProvided" if rollback_is_ready else "RollbackMissing",
-                "rollback evidence is available or not required"
-                if rollback_is_ready
-                else "rollback evidence is required but missing",
+                rollback,
+                "RollbackProvided" if rollback else "RollbackMissing",
+                "rollback available or unnecessary" if rollback else "explicit rollback plan required",
             ),
-            condition("Expired", expired, "NotExpired", "no expiry policy has elapsed"),
+            condition(
+                "Expired",
+                expired,
+                "Expired" if expired else "NotExpired",
+                "validity window elapsed" if expired else "no expiry policy has elapsed",
+            ),
         ],
     }
+    metadata = document.get("metadata")
+    generation = metadata.get("generation") if isinstance(metadata, dict) else None
+    if type(generation) is int and generation >= 0:
+        status["observedGeneration"] = generation
+    return status
 
 
-def status_patch(document: dict[str, Any]) -> dict[str, Any]:
-    return {"status": reconcile_status(document)}
+def resource_version(document: dict) -> str:
+    if not isinstance(document, dict) or not isinstance(document.get("metadata"), dict):
+        raise ValueError("missing object metadata")
+    version = document["metadata"].get("resourceVersion")
+    if not isinstance(version, str) or not version.strip() or not version.isprintable():
+        raise ValueError("invalid resourceVersion")
+    return version
 
 
-def operationcapsule_items(document: dict[str, Any]) -> list[dict[str, Any]]:
-    items = document.get("items")
-    if isinstance(items, list):
-        return [item for item in items if isinstance(item, dict)]
+def status_patch(document: dict) -> dict:
+    patch = {"status": reconcile_status(document)}
+    if isinstance(document.get("metadata"), dict) and "resourceVersion" in document["metadata"]:
+        patch["metadata"] = {"resourceVersion": resource_version(document)}
+    return patch
+
+
+def status_matches(current: object, desired: dict) -> bool:
+    """Merge patches preserve top-level status fields owned by other writers."""
+    return isinstance(current, dict) and all(current.get(key) == value for key, value in desired.items())
+
+
+def operationcapsule_items(document: dict) -> list[dict]:
+    if not isinstance(document, dict):
+        raise ValueError("expected an object or list resource")
+    if "items" in document:
+        if not isinstance(document["items"], list) or not all(isinstance(i, dict) for i in document["items"]):
+            raise ValueError("invalid resource list")
+        return document["items"]
     return [document]
 
 
-def object_identity(document: dict[str, Any]) -> tuple[str, str | None]:
-    metadata = document.get("metadata", {})
-    name = metadata.get("name")
-    if not isinstance(name, str) or not name:
-        raise ValueError("OperationCapsule metadata.name is required")
-    namespace = metadata.get("namespace")
-    if not isinstance(namespace, str) or not namespace:
-        namespace = None
-    return name, namespace
+def object_identity(document: dict) -> tuple[str, str]:
+    if not isinstance(document, dict) or document.get("apiVersion") != API or document.get("kind") != KIND:
+        raise ValueError("expected an OperationCapsule")
+    metadata = document.get("metadata")
+    if not isinstance(metadata, dict) or not valid_name(metadata.get("name")):
+        raise ValueError("valid OperationCapsule metadata.name is required")
+    if not valid_name(metadata.get("namespace"), namespace=True):
+        raise ValueError("valid OperationCapsule metadata.namespace is required")
+    return metadata["name"], metadata["namespace"]
 
 
-def status_patch_command(document: dict[str, Any], kubectl: str = "kubectl") -> list[str]:
-    name, namespace = object_identity(document)
-    patch = json.dumps(status_patch(document), sort_keys=True, separators=(",", ":"))
-    command = [
-        kubectl,
-        "patch",
-        WATCH_RESOURCE,
-        name,
-        "--type",
-        "merge",
-        "--subresource",
-        "status",
-        "-p",
-        patch,
-    ]
-    if namespace:
-        command.extend(["-n", namespace])
-    return command
-
-
-def status_patch_plan(document: dict[str, Any], kubectl: str = "kubectl") -> dict[str, Any]:
+def status_patch_plan(document: dict, kubectl: str = "kubectl", namespace: str | None = None) -> dict:
     patches = []
+    unchanged = 0
     for item in operationcapsule_items(document):
-        name, namespace = object_identity(item)
+        name, ns = object_identity(item)
+        if namespace and ns != namespace:
+            raise ValueError("capsule outside requested namespace")
+        patch = status_patch(item)
+        if status_matches(item.get("status"), patch["status"]):
+            unchanged += 1
+            continue
+        command = [
+            kubectl,
+            "patch",
+            WATCH_RESOURCE,
+            name,
+            "--type",
+            "merge",
+            "--subresource",
+            "status",
+            "-p",
+            json.dumps(patch, sort_keys=True, separators=(",", ":")),
+            "-n",
+            ns,
+        ]
         patches.append(
-            {
-                "name": name,
-                "namespace": namespace,
-                "resource": WATCH_RESOURCE,
-                "patch": status_patch(item),
-                "command": status_patch_command(item, kubectl=kubectl),
-            }
+            {"name": name, "namespace": ns, "resource": WATCH_RESOURCE, "patch": patch, "command": command}
         )
-    return {
-        "writeExecution": "disabled",
-        "patches": patches,
-        "count": len(patches),
-    }
+    return {"writeExecution": "disabled", "patches": patches, "count": len(patches), "unchanged": unchanged}
+
+
+def list_command(namespace: str | None = None, kubectl: str = "kubectl", *, watch: bool = False) -> list[str]:
+    if namespace is not None and not valid_name(namespace, namespace=True):
+        raise ValueError("invalid namespace")
+    command = [kubectl, "get", WATCH_RESOURCE, "-o", "json"]
+    if watch:
+        command.append("--watch")
+    return command + (["-n", namespace] if namespace else ["--all-namespaces"])
 
 
 def watch_command(namespace: str | None = None) -> list[str]:
-    command = ["kubectl", "get", WATCH_RESOURCE, "-o", "json", "--watch"]
-    if namespace:
-        command.extend(["-n", namespace])
-    else:
-        command.append("--all-namespaces")
-    return command
-
-
-def list_command(namespace: str | None = None, kubectl: str = "kubectl") -> list[str]:
-    command = [kubectl, "get", WATCH_RESOURCE, "-o", "json"]
-    if namespace:
-        command.extend(["-n", namespace])
-    else:
-        command.append("--all-namespaces")
-    return command
+    return list_command(namespace, watch=True)

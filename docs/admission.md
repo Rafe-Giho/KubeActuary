@@ -1,85 +1,56 @@
-# Optional Admission Prototype
+# Optional admission checks
 
-KubeActuary admission is optional. The default local and CLI workflows do not
-install a webhook and do not require cluster admission control.
+The CLI, chart and Kustomize overlays install no admission integration.
+The project provides a native reference audit policy, a local exact-object
+simulator and a webhook configuration template. Each has a different scope.
 
-The prototype manifest lives at:
+## Native audit
 
-```sh
-deploy/admission/validatingwebhookconfiguration.yaml
-```
+The [ValidatingAdmissionPolicy and binding](../deploy/admission/validatingadmissionpolicy.yaml)
+use [Kubernetes CEL validation](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+The binding applies to namespaces labeled `kubeactuary.dev/admission=enabled`.
+Matching selects service accounts in `ai-agents` or members of
+`kubeactuary.dev/ai-writers`. The capsule API group is excluded. Review
+identity mappings and namespace-label permissions locally.
 
-Safety defaults:
+The policy checks the syntax of annotations `kubeactuary.dev/capsule` and
+`kubeactuary.dev/capsule-digest` on top-level namespaced CREATE and UPDATE.
+For DELETE it checks the old object's references. The actions are Warn and
+Audit with `failurePolicy: Ignore`. The policy cannot authenticate a
+reference, evaluate a capsule or authorize deletion. API PATCH operations
+reach admission as updates.
 
-- `failurePolicy: Ignore` so webhook outage does not block cluster writes;
-- `timeoutSeconds: 2` to keep admission latency bounded;
-- namespace opt-in through `kubeactuary.dev/admission: enabled`;
-- no webhook server deployment in this seed;
-- no direct Kubernetes write execution by KubeActuary.
+## Local simulation
 
-AI identity selector:
-
-- requests from members of `kubeactuary.dev/ai-writers` are selected;
-- requests from service accounts with username prefix
-  `system:serviceaccount:ai-agents:` are selected;
-- other identities are ignored by the KubeActuary admission policy.
-
-Required annotations for selected write requests:
-
-- `kubeactuary.dev/capsule`
-- `kubeactuary.dev/capsule-digest`
-
-The v0.8.1 policy check verifies selector and annotation presence. The v0.8.2
-tamper fixtures verify that the annotation digest matches the referenced
-capsule and that the referenced capsule gate is open.
-
-Admission responses should include audit annotations for the referenced capsule,
-digest, gate, decision, and reason. Incident handling is documented in
-`docs/admission-incident-runbook.md`.
-
-The offline evaluator can emit a Kubernetes `AdmissionReview response` with
-`auditAnnotations`:
+Run the synthetic example from a source checkout. The supplied capsule and
+manifest must come from an independently verified source for real reviews.
 
 ```sh
-python3 -B scripts/evaluate_admission_review.py \
-  tests/fixtures/admission/allow-ai-annotated.json \
-  --response
+bin/kube-actuary admission-review --context demo \
+  --capsule tests/fixtures/admission/capsule.json \
+  --manifest tests/fixtures/admission/manifest.json \
+  --review tests/fixtures/admission/allow-ai-valid-gate.json
 ```
 
-The local stdlib HTTP server exposes the same evaluator for disposable local
-smoke checks:
+The simulator evaluates the identity rule on a submitted
+`admission.k8s.io/v1` review. The caller is responsible for request routing
+and namespace selection. For selected identities, it requires both references,
+a matching actor and context, an open gate, a matching target and the exact
+reviewed JSON object after removing only the two references. It accepts
+namespaced CREATE and UPDATE with explicit kind and resource identifiers.
+If [equivalent matching](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#request)
+provides an original request kind or resource, each must agree with the
+reviewed API identity. Subresources, conversions across versions and DELETE are rejected.
+Additional defaulted or mutated fields can cause a conservative denial.
 
-```sh
-python3 -B scripts/kube_actuary_admission_server.py --print-config
-python3 -B scripts/kube_actuary_admission_server.py --port 9443
-```
+`--serve PORT` replaces `--review FILE` with a loopback-only HTTP test server.
+It serves `GET /healthz` and `POST /validate`, using one fixed capsule and
+manifest. Stop and restart to change the snapshot. No TLS, authentication,
+persistent storage, cluster lookups or production webhook service are provided.
 
-Endpoints:
-
-- `/healthz`
-- `/validate`
-
-This server does not contact the Kubernetes API. A production-style Kubernetes
-webhook Service, TLS certificate, and live kind smoke remain separate release
-gate work.
-
-`scripts/verify_admission_server.py` runs an HTTP smoke when the local
-environment allows loopback bind. If a sandbox blocks port binding, it falls
-back to the same AdmissionReview response contract and reports that the HTTP
-smoke was skipped.
-
-Verification:
-
-```sh
-python3 -B scripts/verify_admission_webhook.py
-python3 -B scripts/verify_admission_policy.py
-python3 -B scripts/verify_admission_digest_gate.py
-python3 -B scripts/verify_admission_audit.py
-python3 -B scripts/verify_admission_response.py
-python3 -B scripts/verify_admission_server.py
-```
-
-Live kind smoke remains a release-gate item when `kind` is available locally.
-Use `docs/admission-kind-smoke.md` and
-`scripts/run_admission_kind_smoke.py --run --output <path>` to capture that
-evidence.
+The [webhook configuration](../deploy/admission/validatingwebhookconfiguration.yaml)
+is a template. Do not register it without a separate trusted service and CA,
+a reviewed failure policy and a tested recovery procedure. Kubernetes
+[webhook guidance](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/)
+explains availability concerns. [Smoke cases](admission-kind-smoke.md) ·
+[Incident response](admission-incident-runbook.md)

@@ -1,9 +1,13 @@
+{{- if not (and (kindIs "bool" .Values.controller.enabled) (kindIs "bool" .Values.controller.statusWrites)) }}
+{{- fail "controller.enabled and controller.statusWrites must be booleans" }}
+{{- end }}
 {{- if .Values.controller.enabled }}
+{{- $image := .Values.controller.image }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Values.controller.serviceAccount.name | quote }}
-  namespace: {{ .Values.controller.namespace | quote }}
+  namespace: {{ default .Release.Namespace .Values.controller.namespace | quote }}
   labels:
     app.kubernetes.io/name: kubeactuary
     app.kubernetes.io/component: controller
@@ -20,21 +24,36 @@ spec:
         app.kubernetes.io/component: controller
     spec:
       serviceAccountName: {{ .Values.controller.serviceAccount.name | quote }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: controller
-          image: "{{ .Values.controller.image.repository }}:{{ .Values.controller.image.tag }}"
+          {{- if $image.digest }}
+          image: {{ printf "%s@%s" $image.repository $image.digest | quote }}
+          {{- else }}
+          image: {{ printf "%s:%s" $image.repository $image.tag | quote }}
+          {{- end }}
           imagePullPolicy: {{ .Values.controller.image.pullPolicy | quote }}
           command:
             - python3
             - /app/bin/kube-actuary-controller
           args:
             - serve
+            - --watch
+            - --rbac-mode
+            - {{ .Values.controller.rbac.scope | quote }}
+            {{- if eq .Values.controller.rbac.scope "namespace" }}
+            - --namespace
+            - {{ default .Release.Namespace .Values.controller.namespace | quote }}
+            {{- end }}
+            {{- if .Values.controller.statusWrites }}
+            - --execute
+            {{- end }}
             - --host
             - 0.0.0.0
             - --port
@@ -46,9 +65,11 @@ spec:
             requests:
               cpu: {{ .Values.controller.resources.requests.cpu | quote }}
               memory: {{ .Values.controller.resources.requests.memory | quote }}
+              ephemeral-storage: {{ index .Values.controller.resources.requests "ephemeral-storage" | quote }}
             limits:
               cpu: {{ .Values.controller.resources.limits.cpu | quote }}
               memory: {{ .Values.controller.resources.limits.memory | quote }}
+              ephemeral-storage: {{ index .Values.controller.resources.limits "ephemeral-storage" | quote }}
           livenessProbe:
             httpGet:
               path: /healthz

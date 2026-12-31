@@ -1,70 +1,30 @@
-# CRD Upgrade And Rollback Fixtures
+# CRD upgrade and rollback
 
-This document records the v0.3.2 CRD fixture path for local review and future
-cluster smoke tests.
+The [current CRD](../deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml)
+and [0.2.0 fixture](../deploy/crds/fixtures/operationcapsules.ops.kubeactuary.dev.v0.2.0.yaml)
+share the namespaced `ops.kubeactuary.dev/v1alpha1` identity. The older
+fixture exists for comparison. In the [offline upgrade check](completion-audit.md),
+Kubernetes 1.36.8, 1.37.4 and 1.38.0 accepted the upgrade from both 0.2.0 and
+0.9.5. Their field-pruning logic removed data from **all six** new example
+objects under either old schema. Keep the additive schema during a controller
+rollback. Revalidate retained records before relying on them.
 
-## Files
+1. Inventory existing reviews, storage versions and access rules in the
+   authorized environment. Back up the CRD, objects including status, RBAC
+   and controller settings. Test restoring a copy in an isolated environment.
+2. Review the [API compatibility contract](api-freeze.md). Compare schemas
+   and validate representative older and newer objects. Check the controller
+   and GitOps systems for fields that could be dropped.
+3. Treat CRD rollout as a separate administrative change. Helm has
+   [special CRD handling](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/).
+   Review a server dry-run against the selected target before changing it.
+4. Confirm the CRD is established and [discovery](kubectl-explain.md) exposes
+   the new fields. Start the new controller in read-only mode. Compare local
+   results before considering status writes. Recollect stale alpha evidence.
+5. If reconciliation fails, stop status writes and roll back the controller
+   while retaining the additive CRD. Restore data from verified backups if
+   needed. Check stored versions before any schema downgrade.
 
-- current CRD: `deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml`
-- rollback fixture: `deploy/crds/fixtures/operationcapsules.ops.kubeactuary.dev.v0.2.0.yaml`
-
-The fixture keeps the same CRD identity:
-
-- `metadata.name: operationcapsules.ops.kubeactuary.dev`
-- `spec.group: ops.kubeactuary.dev`
-- `spec.scope: Namespaced`
-- `spec.versions[0].name: v1alpha1`
-
-## Offline Verification
-
-```sh
-python3 -B scripts/verify_crd_upgrade_fixtures.py
-```
-
-Expected:
-
-```text
-crd-upgrade-fixtures: passed
-```
-
-## Server Dry-Run Sequence
-
-Run this against a disposable cluster before a public CRD release:
-
-```sh
-kubectl apply --server-side --dry-run=server \
-  -f deploy/crds/fixtures/operationcapsules.ops.kubeactuary.dev.v0.2.0.yaml
-
-kubectl apply --server-side --dry-run=server \
-  -f deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml
-
-kubectl apply --server-side --dry-run=server \
-  -f deploy/crds/fixtures/operationcapsules.ops.kubeactuary.dev.v0.2.0.yaml
-```
-
-The first command validates the rollback fixture. The second validates the
-upgrade path to the current CRD. The third validates the rollback manifest.
-
-## Live Apply Sequence
-
-Use only in a disposable cluster:
-
-```sh
-kubectl apply --server-side \
-  -f deploy/crds/fixtures/operationcapsules.ops.kubeactuary.dev.v0.2.0.yaml
-
-kubectl apply --server-side \
-  -f deploy/crds/operationcapsules.ops.kubeactuary.dev.yaml
-
-kubectl apply --server-side \
-  -f deploy/crds/fixtures/operationcapsules.ops.kubeactuary.dev.v0.2.0.yaml
-```
-
-Do not run the live apply sequence against a shared cluster without first
-reviewing stored `OperationCapsule` objects. CRD schema rollback can reject
-newer fields on subsequent writes.
-
-## Current Limit
-
-The local v0.3.2 verification is offline. It proves fixture identity and schema
-shape, but it does not replace a real kind or minikube apply test.
+Never delete the CRD as an upgrade or rollback shortcut. Deletion also removes
+the stored reviews. An offline fixture check cannot establish recovery of a
+live API server or its data.

@@ -1,5 +1,8 @@
 {
-  "status": "not-packaged-in-v0.9.5",
-  "message": "The public v0.9.5 release exposes agent-readable CLI help instead of a packaged MCP server.",
-  "replacement": "python3 -B bin/kube-actuary help agents --format json"
+  "mcpServers": {
+    "kubeactuary": {
+      "command": "kube-actuary",
+      "args": ["mcp"]
+    }
+  }
 }
